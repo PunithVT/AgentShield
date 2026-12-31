@@ -26,6 +26,13 @@ detection:
     in_results: mark_private
     # Also available: email, phone
     kinds: [payment_card, iban, us_ssn, aadhaar, india_pan]
+  # Text that seems to give the agent instructions. Most attacks are missed, so
+  # still label tools as untrusted.
+  # in_results: allow | mark_untrusted | deny
+  # in_tool_descriptions: allow | mark_untrusted
+  injection:
+    in_results: mark_untrusted
+    in_tool_descriptions: mark_untrusted
 
 tools:
   read_document:

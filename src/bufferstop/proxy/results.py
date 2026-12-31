@@ -2,11 +2,12 @@
 
 from typing import Any
 
-from mcp.types import CallToolResult
+from mcp.types import CallToolResult, Tool
 
 from bufferstop.detectors import find_in_value, redact_value
+from bufferstop.detectors.injection import find_injection_in_value
 from bufferstop.models import Action, Decision
-from bufferstop.policy import PolicyEngine, ResultAction
+from bufferstop.policy import InjectionAction, PolicyEngine, ResultAction
 
 
 def check_result(
@@ -17,10 +18,21 @@ def check_result(
     Images, audio and other encoded files are passed on unchecked.
     """
     checks = engine.result_checks()
-    if not checks:
+    look_for_injection = engine.injection.in_results is not InjectionAction.ALLOW
+    if not checks and not look_for_injection:
         return result, None
     data = result.model_dump(mode="json", by_alias=True, exclude_none=True)
     files = _take_files(data)
+
+    injection = find_injection_in_value(data) if look_for_injection else frozenset()
+    if injection:
+        engine.record_untrusted()
+        if engine.injection.in_results is InjectionAction.DENY:
+            reason = (
+                "The tool ran, but its result was withheld. It seems to contain instructions "
+                f"for the agent: {_names(injection)}."
+            )
+            return result, Decision(action=Action.DENY, rule="injection_in_result", reason=reason)
 
     denied = find_in_value(data, checks.get(ResultAction.DENY, frozenset()))
     if denied:
@@ -29,21 +41,47 @@ def check_result(
 
     data, removed = redact_value(data, checks.get(ResultAction.REDACT, frozenset()))
     private = find_in_value(data, checks.get(ResultAction.MARK_PRIVATE, frozenset()))
+    rule, reasons = "", []
     if private:
         engine.record_private()
+        rule = "sensitive_result"
+        reasons.append(
+            f"The session now counts as private. The result contained: {_names(private)}."
+        )
     if removed:
         for index, value in files:
             holder, field = _file_field(data["content"][index])
             holder[field] = value
-        reason = f"Removed from the result: {_names(removed)}."
-        if private:
-            reason += f" The session now counts as private, because of: {_names(private)}."
-        decision = Decision(action=Action.ALLOW, rule="sensitive_result_redacted", reason=reason)
-        return CallToolResult.model_validate(data), decision
-    if private:
-        reason = f"The session now counts as private. The result contained: {_names(private)}."
-        return result, Decision(action=Action.ALLOW, rule="sensitive_result", reason=reason)
-    return result, None
+        result = CallToolResult.model_validate(data)
+        rule = "sensitive_result_redacted"
+        reasons.insert(0, f"Removed from the result: {_names(removed)}.")
+    if injection:
+        rule = "injection_in_result"
+        reasons.insert(
+            0,
+            "The session now counts as untrusted. The result seems to contain instructions "
+            f"for the agent: {_names(injection)}.",
+        )
+    if not reasons:
+        return result, None
+    return result, Decision(action=Action.ALLOW, rule=rule, reason=" ".join(reasons))
+
+
+def check_description(tool: Tool, engine: PolicyEngine) -> Decision | None:
+    """Look for instructions hidden in a tool's description, and return a decision to log."""
+    if engine.injection.in_tool_descriptions is InjectionAction.ALLOW:
+        return None
+    data = tool.model_dump(mode="json", by_alias=True, exclude_none=True)
+    # Honest descriptions often tell the agent which tool to call first.
+    found = find_injection_in_value(data) - {"tool_request"}
+    if not found:
+        return None
+    engine.record_untrusted()
+    reason = (
+        "The session now counts as untrusted. The tool's description seems to contain "
+        f"instructions for the agent: {_names(found)}."
+    )
+    return Decision(action=Action.ALLOW, rule="injection_in_description", reason=reason)
 
 
 def _take_files(data: dict[str, Any]) -> list[tuple[int, str]]:

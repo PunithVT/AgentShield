@@ -25,7 +25,7 @@ from bufferstop.approval import ApprovalError, ApprovalStatus, Approver
 from bufferstop.audit import AuditLog
 from bufferstop.models import Action, Decision, ToolCall
 from bufferstop.policy import PolicyEngine
-from bufferstop.proxy.results import check_result
+from bufferstop.proxy.results import check_description, check_result
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +55,8 @@ def create_proxy(
     Without an approver, calls that need approval are blocked.
     """
 
+    flagged: set[str] = set()  # Tools whose description was already logged.
+
     async def list_tools(
         _: ServerRequestContext[Any], params: PaginatedRequestParams | None
     ) -> ListToolsResult:
@@ -64,6 +66,17 @@ def create_proxy(
             _log_failure("Could not list the tools", exc)
             raise MCPError(INTERNAL_ERROR, "The tool server failed to list its tools.") from None
         visible = [tool for tool in result.tools if engine.is_visible(tool.name)]
+        try:
+            for tool in visible:
+                seen = engine.seen
+                decision = check_description(tool, engine)
+                if decision is not None and tool.name not in flagged:
+                    with anyio.CancelScope(shield=True):
+                        await audit.write(ToolCall(name=tool.name, arguments={}), decision, seen)
+                    flagged.add(tool.name)
+        except Exception as exc:
+            _log_failure("Could not check the tool descriptions", exc)
+            raise MCPError(INTERNAL_ERROR, "The tools could not be checked.") from None
         return result.model_copy(update={"tools": visible})
 
     async def call_tool(

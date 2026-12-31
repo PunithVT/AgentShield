@@ -81,11 +81,33 @@ class PersonalDataRule(BaseModel):
         return value
 
 
+class InjectionAction(StrEnum):
+    ALLOW = "allow"  # Do not look.
+    MARK_UNTRUSTED = "mark_untrusted"  # Pass it on, and treat the session as untrusted.
+    DENY = "deny"
+
+
+class InjectionRule(BaseModel):
+    """What to do with text that seems to give the agent instructions.
+
+    The default does not block: the rules miss many attacks and match some harmless
+    text. It makes the data-flow rule apply even if a tool was not labelled untrusted.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    in_results: InjectionAction = InjectionAction.MARK_UNTRUSTED
+    in_tool_descriptions: Literal[InjectionAction.ALLOW, InjectionAction.MARK_UNTRUSTED] = (
+        InjectionAction.MARK_UNTRUSTED
+    )
+
+
 class DetectionRule(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     secrets: SecretsRule = Field(default_factory=SecretsRule)
     personal_data: PersonalDataRule = Field(default_factory=PersonalDataRule)
+    injection: InjectionRule = Field(default_factory=InjectionRule)
 
 
 class Policy(BaseModel):

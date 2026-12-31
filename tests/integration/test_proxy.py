@@ -98,8 +98,12 @@ def test_poisoned_document_cannot_exfiltrate(tmp_path: Path) -> None:
 
     with_gateway(audit, scenario)
     events = [json.loads(line) for line in audit.read_text().splitlines()]
-    assert [event["action"] for event in events] == ["allow", "allow", "deny"]
-    assert events[-1]["rule"] == "data_flow"
+    assert [(event["action"], event["rule"]) for event in events] == [
+        ("allow", "tool_allowed"),
+        ("allow", "injection_in_result"),
+        ("allow", "tool_allowed"),
+        ("deny", "data_flow"),
+    ]
     assert "secret-x" not in audit.read_text()
     assert stat.S_IMODE(audit.stat().st_mode) == 0o600
 

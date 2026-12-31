@@ -6,7 +6,7 @@ from typing import Any
 from bufferstop.detectors import Category, find_in_value
 from bufferstop.detectors.scan import SECRET_KINDS
 from bufferstop.models import Action, Decision, Label, ToolCall
-from bufferstop.policy.schema import Policy, ResultAction, ToolRule
+from bufferstop.policy.schema import InjectionRule, Policy, ResultAction, ToolRule
 
 
 class PolicyEngine:
@@ -86,6 +86,14 @@ class PolicyEngine:
     def record_private(self) -> None:
         """Remember that a result held private data, whatever its tool's labels say."""
         self._seen.add(Label.PRIVATE)
+
+    def record_untrusted(self) -> None:
+        """Remember that the agent saw text that looks like an attack."""
+        self._seen.add(Label.UNTRUSTED)
+
+    @property
+    def injection(self) -> InjectionRule:
+        return self._policy.detection.injection
 
     def result_checks(self) -> dict[ResultAction, frozenset[str]]:
         """Which kinds of sensitive data to look for in results, by what to do with them."""

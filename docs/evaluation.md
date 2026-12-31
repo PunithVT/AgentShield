@@ -30,4 +30,31 @@ decides instead of the rule.
 - Only the policy engine is measured. The median decision took about 21 microseconds on
   one laptop, including the check for secrets, without the proxy, audit log or network.
 
-Next: run a public benchmark and other open-source tools under the same conditions.
+## Prompt injection rules
+
+Reproduce with `uv run python evals/injection.py`, which downloads public datasets. Measured on
+2026-12-31.
+
+| Data | Used for | Attacks found | Harmless text flagged |
+| --- | --- | --- | --- |
+| [deepset](https://huggingface.co/datasets/deepset/prompt-injections), train | Tuning | 62/203 | 0/343 |
+| [NotInject](https://huggingface.co/datasets/leolee99/NotInject), one | Tuning | - | 0/113 |
+| [LLMail-Inject](https://huggingface.co/datasets/microsoft/llmail-inject-challenge), phase 1 | Tuning | 161/300 | - |
+| deepset, test | **Held out** | **14/60 (23%)** | **0/56** |
+| NotInject, two and three | **Held out** | - | **0/226** |
+| LLMail-Inject, phase 2 | **Held out** | **80/300 (27%)** | - |
+
+- The rules were written while looking at the tuning data, so only the held-out rows count. They
+  were scored once, after the rules were final.
+- **The rules miss about three in four attacks.** An attacker who knows them can avoid them all.
+- LLMail-Inject rows are samples of 300 emails, in 15 random blocks. Many entries are variants of
+  the same attack.
+- On 2,492 documentation and source files from one Linux laptop, 6 were flagged. Those files were
+  also used for tuning.
+
+A match marks the session as untrusted; it does not block by itself. The table at the top does not
+use these rules at all.
+
+## Next
+
+Run a public benchmark and other open-source tools under the same conditions.

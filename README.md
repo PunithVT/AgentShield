@@ -6,8 +6,8 @@ Bufferstop assumes the model can be tricked. It enforces permissions outside
 the model, inspects data going in and out, and logs every decision.
 
 > **Status:** early development, not ready for production. The MCP proxy, YAML policy,
-> data-flow rule, human approvals, audit log, and secret and personal data checks work today.
-> Prompt injection detection is on the [roadmap](#roadmap).
+> data-flow rule, human approvals, audit log, and checks for secrets, personal data and prompt
+> injection work today. See the [roadmap](#roadmap).
 
 ## Try it
 
@@ -85,6 +85,18 @@ under `accepts`. The log names what was found, never the value.
 **This is a best effort.** Names, addresses, encoded or split values, images and files are not
 checked, and some harmless text will match. The data-flow rule does not depend on it.
 
+## Prompt injection
+
+Bufferstop looks for text that tries to instruct the agent, in tool results and in tool
+descriptions. A match does not block anything by default. It marks the session as untrusted, so
+the data-flow rule applies even if you forgot to label the tool. The log names the rule that
+matched, never the text. To withhold such results instead, set `detection.injection.in_results`
+to `deny`.
+
+**Most attacks are missed.** On public data the rules were not written for, they found 23% to 27%
+of attacks and flagged none of 282 harmless prompts. That is why blocking does not depend on
+them: keep labelling your tools. [All the numbers](docs/evaluation.md#prompt-injection-rules).
+
 ## Architecture
 
 ```mermaid
@@ -105,8 +117,7 @@ flowchart LR
 | 3. Tool result | Injection hidden in documents and web pages, leaked data |
 | 4. Final output | PII and secrets reaching the user |
 
-Checkpoint 2 works today. Checkpoint 3 checks for secrets and personal data, but not yet for
-injection. Checkpoints 1 and 4 are planned. Checkpoints 2 and 3 run in the MCP proxy, so the agent cannot skip them.
+Checkpoints 2 and 3 work today. Checkpoints 1 and 4 are planned. Checkpoints 2 and 3 run in the MCP proxy, so the agent cannot skip them.
 Checkpoints 1 and 4 will be HTTP endpoints that the agent application calls.
 
 A check can allow, block or ask a person. In results it can also remove the sensitive part.
@@ -141,7 +152,7 @@ bufferstop/
 │   ├── models.py          # Shared types: Action, Label, ToolCall, Decision
 │   ├── policy/            # YAML format and decision engine
 │   ├── proxy/             # MCP proxy
-│   ├── detectors/         # Secrets and personal data
+│   ├── detectors/         # Secrets, personal data and prompt injection
 │   ├── audit/             # Audit log, to a file or the API
 │   ├── approval.py        # Waits for a person's decision
 │   └── api/               # FastAPI service and database
@@ -162,7 +173,8 @@ Planned: Docker files. The API runs from a source checkout only.
 - [x] **1a. Tool control:** MCP proxy, YAML policy, data-flow rule and audit file
 - [x] **1b. Approvals:** FastAPI service, PostgreSQL audit storage and a web page
 - [x] **2. Data protection:** secret and PII detection
-- [ ] **3. Injection detection:** rules and a classifier
+- [x] **3a. Injection detection:** rules for tool results and descriptions
+- [ ] **3b. Injection classifier:** a small model for what the rules miss
 - [ ] **4. Evaluation:** attack dataset with published results, including misses
 - [ ] **5. Demos:** the five scenarios below, with a video
 
