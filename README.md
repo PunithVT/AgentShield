@@ -100,10 +100,12 @@ AgentShield/
 ├── policies/default.yaml  # Policy for the demo tools
 ├── examples/              # Demo tool server and scripted attack
 ├── tests/                 # Unit and integration tests
+├── evals/                 # Attack and legitimate scenarios, with a runner
+├── site/                  # Landing page (plain HTML, CSS and JavaScript)
 └── docs/research.md       # Similar projects and trends
 ```
 
-Planned: `detectors/`, `api/`, `frontend/`, `evals/`, database migrations and Docker files.
+Planned: `detectors/`, `api/`, `frontend/`, database migrations and Docker files.
 
 ## Roadmap
 
@@ -121,3 +123,7 @@ Planned: `detectors/`, `api/`, `frontend/`, `evals/`, database migrations and Do
 3. An LLM response contains sensitive information.
 4. A legitimate request passes through.
 5. A poisoned document tells the agent to email out a secret, and the tool call is blocked.
+
+## License
+
+[Apache-2.0](LICENSE). The fonts in `site/fonts/` use the [SIL Open Font License](site/fonts/OFL.txt).
