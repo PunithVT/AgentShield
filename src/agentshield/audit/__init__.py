@@ -1,3 +1,3 @@
-from agentshield.audit.log import AuditLog, JsonlAuditLog
+from agentshield.audit.log import ApiAuditLog, AuditLog, JsonlAuditLog
 
-__all__ = ["AuditLog", "JsonlAuditLog"]
+__all__ = ["ApiAuditLog", "AuditLog", "JsonlAuditLog"]

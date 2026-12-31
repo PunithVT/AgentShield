@@ -1,0 +1,128 @@
+"""Database tables and connection. Alembic creates the tables, see migrations/."""
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    DateTime,
+    Dialect,
+    Engine,
+    Index,
+    Integer,
+    String,
+    Text,
+    create_engine,
+    event,
+    inspect,
+    make_url,
+)
+from sqlalchemy.exc import ArgumentError
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.types import TypeDecorator
+
+from agentshield.tokens import ConfigError
+
+
+class UtcDateTime(TypeDecorator[datetime]):
+    """Always returns UTC times with an offset. SQLite does not store one."""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        return None if value is None else value.astimezone(UTC)
+
+    def process_result_value(self, value: Any | None, dialect: Dialect) -> datetime | None:
+        if value is None:
+            return None
+        time: datetime = value
+        return time.replace(tzinfo=UTC) if time.tzinfo is None else time.astimezone(UTC)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class EventRow(Base):
+    __tablename__ = "events"
+    __table_args__ = (
+        Index("ix_events_action_id", "action", "id"),
+        Index("ix_events_tool_id", "tool", "id"),
+    )
+
+    # SQLite only numbers rows itself when the key is a plain INTEGER.
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer(), "sqlite"), primary_key=True
+    )
+    time: Mapped[datetime] = mapped_column(UtcDateTime)
+    session: Mapped[str] = mapped_column(String(100))
+    tool: Mapped[str] = mapped_column(String(200))
+    argument_names: Mapped[list[str]] = mapped_column(JSON)
+    action: Mapped[str] = mapped_column(String(20))
+    rule: Mapped[str] = mapped_column(String(100))
+    reason: Mapped[str] = mapped_column(Text)
+    session_labels: Mapped[list[str]] = mapped_column(JSON)
+
+
+class ApprovalRow(Base):
+    __tablename__ = "approvals"
+    __table_args__ = (
+        Index("ix_approvals_status_created_at", "status", "created_at"),
+        Index("ix_approvals_session_status", "session", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    session: Mapped[str] = mapped_column(String(100))
+    tool: Mapped[str] = mapped_column(String(200))
+    # Null once the approval is decided, expired or withdrawn: the values may be sensitive.
+    arguments: Mapped[str | None] = mapped_column(Text)
+    rule: Mapped[str] = mapped_column(String(100))
+    reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    decided_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+
+
+def connect(url: str) -> Engine:
+    """Create an engine for PostgreSQL or SQLite. Errors never contain the URL."""
+    try:
+        parsed = make_url(url)
+    except (ArgumentError, ValueError):  # ValueError: the port is not a number.
+        raise ConfigError("the database URL is not valid") from None
+    if parsed.drivername in ("postgres", "postgresql"):
+        parsed = parsed.set(drivername="postgresql+psycopg")
+    if parsed.drivername not in ("postgresql+psycopg", "sqlite"):
+        raise ConfigError("the database URL must start with postgresql:// or sqlite:///")
+    sqlite = parsed.drivername == "sqlite"
+    if sqlite and parsed.host:
+        raise ConfigError("a SQLite URL needs three slashes, as in sqlite:///agentshield.db")
+    if sqlite and parsed.database and parsed.database != ":memory:":
+        try:
+            # Created here so that only the owner can read it.
+            Path(parsed.database).touch(mode=0o600)
+        except OSError as exc:
+            raise ConfigError(f"cannot open the database file: {exc.strerror}") from None
+    options = {} if sqlite else {"connect_timeout": 5}
+    # Error messages would otherwise include the arguments of tool calls.
+    try:
+        engine = create_engine(
+            parsed, hide_parameters=True, pool_pre_ping=True, connect_args=options
+        )
+    except ArgumentError:
+        raise ConfigError("the database URL is not valid") from None
+    if sqlite:
+        event.listen(engine, "connect", overwrite_erased_data)
+    return engine
+
+
+def has_tables(engine: Engine) -> bool:
+    return set(Base.metadata.tables) <= set(inspect(engine).get_table_names())
+
+
+def overwrite_erased_data(connection: Any, _: Any) -> None:
+    # SQLite otherwise leaves erased arguments readable in the file.
+    connection.execute("PRAGMA secure_delete = ON")

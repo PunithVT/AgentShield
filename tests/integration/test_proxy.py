@@ -87,7 +87,7 @@ def test_call_is_denied_when_the_audit_log_fails() -> None:
         return "pong"
 
     class BrokenAudit:
-        def write(self, call: ToolCall, decision: Decision, seen: frozenset[Label]) -> None:
+        async def write(self, call: ToolCall, decision: Decision, seen: frozenset[Label]) -> None:
             raise OSError("disk full")
 
     policy = Policy.model_validate({"version": 1, "tools": {"ping": {"action": "allow"}}})

@@ -1,0 +1,229 @@
+"""The HTTP API: gateways send events and approvals, operators read and decide."""
+
+import hmac
+from collections.abc import Callable, Coroutine
+from datetime import datetime
+from pathlib import Path
+from typing import Annotated, Any
+from uuid import UUID
+
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import MutableHeaders
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from agentshield.api.database import connect
+from agentshield.api.schemas import (
+    Approval,
+    ApprovalList,
+    ApprovalState,
+    Event,
+    EventPage,
+    Name,
+    NewApproval,
+    NewDecision,
+    NewEvent,
+)
+from agentshield.api.settings import Settings
+from agentshield.api.store import (
+    MAX_PENDING_PER_SESSION,
+    NotFoundError,
+    NotPendingError,
+    Store,
+    TooManyPendingError,
+    utc_now,
+)
+from agentshield.approval import ApprovalStatus
+from agentshield.models import Action
+
+# src/agentshield/api/app.py is three folders below the root of a source checkout.
+FRONTEND = Path(__file__).resolve().parents[3] / "frontend/dist"
+MAX_ID = 2**63 - 1
+
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; base-uri 'none'; object-src 'none'; "
+        "form-action 'self'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+def create_app(
+    settings: Settings,
+    clock: Callable[[], datetime] = utc_now,
+    frontend: Path = FRONTEND,
+) -> FastAPI:
+    engine = connect(settings.database_url)
+    store = Store(engine, clock)
+    app = FastAPI(title="AgentShield", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.engine = engine
+    app.add_middleware(_SecurityHeaders)
+    app.add_exception_handler(RequestValidationError, _invalid_request)
+    app.add_exception_handler(Exception, _server_error)
+    app.include_router(_gateway_routes(store, settings.gateway_token))
+    app.include_router(_operator_routes(store, settings.operator_token))
+
+    @app.api_route(
+        "/api/{path:path}", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+    )
+    def unknown_api_path(path: str) -> None:
+        raise HTTPException(404, "Not Found")
+
+    if frontend.is_dir():
+        app.mount("/", _Frontend(directory=frontend, html=True))
+    return app
+
+
+def _gateway_routes(store: Store, token: str) -> APIRouter:
+    router = APIRouter(prefix="/api/gateway", route_class=_require(token))
+
+    @router.post("/events", status_code=201)
+    def add_event(event: NewEvent) -> Event:
+        return store.add_event(event)
+
+    @router.post("/approvals", status_code=201)
+    def add_approval(approval: NewApproval) -> ApprovalState:
+        try:
+            return store.add_approval(approval)
+        except TooManyPendingError:
+            raise HTTPException(
+                429, f"The session already has {MAX_PENDING_PER_SESSION} pending approvals"
+            ) from None
+
+    @router.get("/approvals/{approval_id}")
+    def get_approval(approval_id: str) -> ApprovalState:
+        try:
+            found = store.get_approval(_canonical(approval_id))
+        except NotFoundError:
+            raise HTTPException(404, "Unknown approval") from None
+        return ApprovalState.model_validate(found)
+
+    @router.delete("/approvals/{approval_id}")
+    def withdraw_approval(approval_id: str) -> ApprovalState:
+        try:
+            found = store.withdraw(_canonical(approval_id))
+        except NotFoundError:
+            raise HTTPException(404, "Unknown approval") from None
+        return ApprovalState.model_validate(found)
+
+    return router
+
+
+def _operator_routes(store: Store, token: str) -> APIRouter:
+    router = APIRouter(prefix="/api", route_class=_require(token))
+
+    @router.get("/session", status_code=204)
+    def check_session() -> None:
+        """Lets the page find out whether its token works."""
+
+    @router.get("/approvals")
+    def list_approvals(
+        status: ApprovalStatus | None = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    ) -> ApprovalList:
+        return ApprovalList(items=store.list_approvals(limit, status))
+
+    @router.post("/approvals/{approval_id}/decision")
+    def decide(approval_id: str, body: NewDecision) -> Approval:
+        approved = body.decision == "approve"
+        status = ApprovalStatus.APPROVED if approved else ApprovalStatus.DENIED
+        try:
+            return store.decide(_canonical(approval_id), status)
+        except NotFoundError:
+            raise HTTPException(404, "Unknown approval") from None
+        except NotPendingError:
+            raise HTTPException(409, "The approval is no longer pending") from None
+
+    @router.get("/events")
+    def list_events(
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        before: Annotated[int | None, Query(ge=1, le=MAX_ID)] = None,
+        action: Action | None = None,
+        tool: Name | None = None,
+    ) -> EventPage:
+        return store.list_events(limit, before, action, tool)
+
+    return router
+
+
+def _require(token: str) -> type[APIRoute]:
+    """A route that checks the token before anything else, including reading the body."""
+    expected = token.encode()
+
+    class TokenRoute(APIRoute):
+        def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+            handler = super().get_route_handler()
+
+            async def check(request: Request) -> Response:
+                scheme, _, given = request.headers.get("authorization", "").partition(" ")
+                # Starlette decodes headers as Latin-1, so this restores the exact bytes.
+                valid = hmac.compare_digest(given.encode("latin-1"), expected)
+                if scheme.lower() != "bearer" or not valid:
+                    raise HTTPException(
+                        401, "Invalid or missing token", headers={"WWW-Authenticate": "Bearer"}
+                    )
+                return await handler(request)
+
+            return check
+
+    return TokenRoute
+
+
+def _canonical(approval_id: str) -> str:
+    try:
+        return str(UUID(approval_id))
+    except ValueError:
+        raise NotFoundError from None
+
+
+def _invalid_request(_: Request, exc: Exception) -> JSONResponse:
+    """FastAPI's usual answer without the rejected input, which may be sensitive."""
+    errors = exc.errors() if isinstance(exc, RequestValidationError) else []
+    detail = [{key: error[key] for key in ("type", "loc", "msg")} for error in errors]
+    return JSONResponse({"detail": detail}, status_code=422)
+
+
+def _server_error(request: Request, _: Exception) -> JSONResponse:
+    # This answer is made outside the middleware, so it needs its own headers.
+    return JSONResponse(
+        {"detail": "Internal Server Error"},
+        status_code=500,
+        headers=_headers_for(request.url.path),
+    )
+
+
+def _headers_for(path: str) -> dict[str, str]:
+    if path == "/api" or path.startswith("/api/"):
+        return {**SECURITY_HEADERS, "Cache-Control": "no-store"}
+    return SECURITY_HEADERS
+
+
+class _SecurityHeaders:
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message).update(_headers_for(scope["path"]))
+            await send(message)
+
+        await self._app(scope, receive, send_with_headers if scope["type"] == "http" else send)
+
+
+class _Frontend(StaticFiles):
+    """Serves the built page, and index.html for paths the page handles itself."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code != 404 or path == "api" or "." in Path(path).name:
+                raise
+            return await super().get_response("index.html", scope)
