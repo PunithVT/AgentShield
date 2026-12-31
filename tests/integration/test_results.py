@@ -1,0 +1,174 @@
+"""Sensitive data in calls and results, through the proxy in memory."""
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import pytest
+from mcp import Client
+from mcp.server.lowlevel import Server
+from mcp.types import (
+    BlobResourceContents,
+    CallToolResult,
+    EmbeddedResource,
+    ImageContent,
+    ListToolsResult,
+    TextContent,
+    TextResourceContents,
+)
+
+from agentshield.models import Decision, Label, ToolCall
+from agentshield.policy import Policy, PolicyEngine
+from agentshield.proxy import create_proxy
+
+KEY = "AKIAIOSFODNN7EXAMPLE"
+CARD = "4111 1111 1111 1111"
+TOOLS: dict[str, Any] = {
+    "read": {"action": "allow"},
+    "web": {"action": "allow", "labels": ["untrusted"]},
+    "post": {"action": "allow", "labels": ["external"]},
+    "login": {"action": "allow", "accepts": ["secrets"]},
+    "refund": {"action": "require_approval"},
+}
+
+
+class Log:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, str]] = []
+        self.text = ""
+        self.fail_on = ""
+
+    async def write(self, call: ToolCall, decision: Decision, seen: frozenset[Label]) -> None:
+        if decision.rule == self.fail_on:
+            raise OSError("disk full")
+        self.events.append((decision.action, decision.rule))
+        self.text += decision.reason
+
+
+def play(
+    result: CallToolResult,
+    scenario: Callable[[Client, Log, list[str]], Awaitable[None]],
+    **detection: Any,
+) -> None:
+    ran: list[str] = []
+
+    async def list_tools(*_: Any) -> ListToolsResult:
+        return ListToolsResult(tools=[])
+
+    async def call_tool(_: Any, params: Any) -> CallToolResult:
+        ran.append(params.name)
+        return result
+
+    async def go() -> None:
+        log = Log()
+        policy = Policy.model_validate({"version": 1, "tools": TOOLS, "detection": detection})
+        tools: Server[Any] = Server("tools", on_list_tools=list_tools, on_call_tool=call_tool)
+        async with Client(tools) as upstream:
+            async with Client(create_proxy(upstream, PolicyEngine(policy), log)) as agent:
+                await scenario(agent, log, ran)
+
+    asyncio.run(asyncio.wait_for(go(), 10))
+
+
+def text(value: str) -> CallToolResult:
+    return CallToolResult(content=[TextContent(type="text", text=value)])
+
+
+def test_secrets_are_removed_everywhere_in_a_result() -> None:
+    result = CallToolResult(
+        content=[
+            TextContent(type="text", text=f"key {KEY}"),
+            ImageContent(type="image", data="aGk=", mime_type="image/png"),
+            EmbeddedResource(
+                type="resource", resource=TextResourceContents(uri="file:///a", text=KEY)
+            ),
+            EmbeddedResource(
+                type="resource", resource=BlobResourceContents(uri="file:///b", blob="aGk=")
+            ),
+        ],
+        structured_content={"key": KEY, "none": None},
+        is_error=True,
+    )
+
+    async def scenario(agent: Client, log: Log, _: list[str]) -> None:
+        got = await agent.call_tool("read", {})
+        assert KEY not in got.model_dump_json() and KEY not in log.text
+        assert got.is_error and got.structured_content["none"] is None
+        assert got.content[1] == result.content[1] and got.content[3] == result.content[3]
+        assert log.events[-1] == ("allow", "sensitive_result_redacted")
+
+    play(result, scenario)
+
+
+def test_clean_result_is_unchanged_and_not_logged_twice() -> None:
+    async def scenario(agent: Client, log: Log, _: list[str]) -> None:
+        assert (await agent.call_tool("read", {})).content == text("hello").content
+        assert log.events == [("allow", "tool_allowed")]
+
+    play(text("hello"), scenario)
+
+
+def test_personal_data_makes_the_session_private_without_a_label() -> None:
+    async def scenario(agent: Client, log: Log, ran: list[str]) -> None:
+        await agent.call_tool("web", {})
+        assert (await agent.call_tool("read", {})).content[0].text == CARD
+        assert (await agent.call_tool("post", {})).is_error
+        assert ran == ["web", "read"]
+        assert log.events[-1] == ("deny", "data_flow")
+
+    play(text(CARD), scenario)
+
+
+def test_result_can_be_withheld() -> None:
+    async def scenario(agent: Client, log: Log, _: list[str]) -> None:
+        got = await agent.call_tool("read", {})
+        assert got.is_error and CARD not in got.content[0].text
+        assert "The tool ran" in got.content[0].text
+        assert log.events[-1] == ("deny", "sensitive_result")
+
+    play(text(CARD), scenario, personal_data={"in_results": "deny"})
+
+
+def test_result_is_withheld_when_it_cannot_be_logged() -> None:
+    async def scenario(agent: Client, log: Log, _: list[str]) -> None:
+        log.fail_on = "sensitive_result"
+        got = await agent.call_tool("read", {})
+        assert got.is_error and CARD not in got.content[0].text
+
+    play(text(CARD), scenario)
+
+
+@pytest.mark.parametrize("tool", ["read", "refund"])
+def test_secrets_in_arguments_are_blocked(tool: str) -> None:
+    async def scenario(agent: Client, log: Log, ran: list[str]) -> None:
+        got = await agent.call_tool(tool, {"a": [{"b": f"x {KEY}"}]})
+        assert got.is_error and "aws_access_key" in got.content[0].text and ran == []
+        assert log.events == [("deny", "secrets_in_arguments")] and KEY not in log.text
+
+    play(text("ok"), scenario)
+
+
+def test_tool_can_accept_secrets() -> None:
+    async def scenario(agent: Client, _: Log, ran: list[str]) -> None:
+        assert not (await agent.call_tool("login", {"password": "hunter2hunter2"})).is_error
+        assert ran == ["login"]
+
+    play(text("ok"), scenario)
+
+
+def test_personal_data_in_arguments_can_need_approval() -> None:
+    async def scenario(agent: Client, log: Log, ran: list[str]) -> None:
+        assert (await agent.call_tool("post", {"text": CARD})).is_error
+        assert log.events == [("require_approval", "personal_data_in_arguments")] and ran == []
+
+    play(text("ok"), scenario, personal_data={"in_arguments": "require_approval"})
+
+
+def test_checks_can_be_switched_off() -> None:
+    async def scenario(agent: Client, log: Log, _: list[str]) -> None:
+        got = await agent.call_tool("read", {"a": KEY})
+        assert got.content[0].text == f"{KEY} {CARD}"
+        assert log.events == [("allow", "tool_allowed")]
+
+    off = {"in_arguments": "allow", "in_results": "allow"}
+    play(text(f"{KEY} {CARD}"), scenario, secrets=off, personal_data=off)

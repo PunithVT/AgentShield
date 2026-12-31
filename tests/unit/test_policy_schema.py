@@ -22,6 +22,8 @@ def test_default_policy_loads() -> None:
         "version: 1\ntools: {a: {action: allow, labels: [secret]}}",
         "version: 1\ntools: {a: {action: allow, arguments: {x: {pattern: '['}}}}",
         "version: 1\ndata_flow: {action: allow}\ntools: {}",
+        "version: 1\ndetection: {secrets: {in_results: hide}}\ntools: {}",
+        "version: 1\ndetection: {personal_data: {kinds: [name]}}\ntools: {}",
         "version: 1\ntools:\n  a: {action: deny}\n  a: {action: allow}",
         "version: 1\ntools: {? [a] : {action: allow}}",
         "version: 1\ntools: !!python/object/apply:os.getcwd []",

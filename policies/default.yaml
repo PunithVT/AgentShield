@@ -5,6 +5,7 @@
 #            private   = returns sensitive data
 #            external  = can send data out
 # arguments: regular expressions that must match the whole value
+# accepts:   secrets | personal_data, for a tool that is meant to receive them
 version: 1
 
 # Used when a session that has seen untrusted content and private data
@@ -12,10 +13,26 @@ version: 1
 data_flow:
   action: deny
 
+# What to do when sensitive data is recognised. This is a best effort: it finds
+# known formats, not names or addresses. These are the defaults.
+# in_arguments: allow | deny | require_approval
+# in_results:   allow | mark_private | redact | deny
+detection:
+  secrets:
+    in_arguments: deny
+    in_results: redact
+  personal_data:
+    in_arguments: allow
+    in_results: mark_private
+    # Also available: email, phone
+    kinds: [payment_card, iban, us_ssn, aadhaar, india_pan]
+
 tools:
   read_document:
     action: allow
     labels: [untrusted]
+  read_config:
+    action: allow
   read_customer:
     action: allow
     labels: [private]

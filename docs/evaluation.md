@@ -27,7 +27,7 @@ decides instead of the rule.
 - We wrote these 22 scenarios ourselves, knowing the rules. They show how the rules
   behave; they are **not** a general block rate or a comparison with other products.
 - The agent is assumed to obey the attacker completely, so no LLM is involved.
-- Only the policy engine is measured. The median decision took about 3 microseconds on
-  one laptop, without the proxy, audit log or network.
+- Only the policy engine is measured. The median decision took about 21 microseconds on
+  one laptop, including the check for secrets, without the proxy, audit log or network.
 
 Next: run a public benchmark and other open-source tools under the same conditions.

@@ -24,6 +24,7 @@ from agentshield.approval import ApprovalError, ApprovalStatus, Approver
 from agentshield.audit import AuditLog
 from agentshield.models import Action, Decision, ToolCall
 from agentshield.policy import PolicyEngine
+from agentshield.proxy.results import check_result
 
 logger = logging.getLogger(__name__)
 
@@ -73,10 +74,23 @@ def create_proxy(
             return _blocked(refusal)
 
         try:
-            return await upstream.call_tool(call.name, call.arguments)
+            result = await upstream.call_tool(call.name, call.arguments)
         except Exception:
             logger.exception("Tool server failed")
             return _error("The tool server failed to complete the call.")
+
+        try:
+            seen = engine.seen
+            result, decision = check_result(result, engine)
+            if decision is not None:
+                with anyio.CancelScope(shield=True):
+                    await audit.write(call, decision, seen)
+        except Exception:
+            logger.exception("Result check failed; withholding the result")
+            return _blocked("The tool ran, but its result could not be checked and was withheld.")
+        if decision is not None and decision.action is Action.DENY:
+            return _blocked(decision.reason)
+        return result
 
     return Server("agentshield", on_list_tools=list_tools, on_call_tool=call_tool)
 

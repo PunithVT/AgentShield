@@ -2,12 +2,15 @@
 
 import re
 from collections.abc import Hashable
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from agentshield.detectors import Category
+from agentshield.detectors.scan import PERSONAL_KINDS
 from agentshield.models import Action, Label
 
 
@@ -36,6 +39,8 @@ class ToolRule(BaseModel):
     action: Action
     labels: frozenset[Label] = frozenset()
     arguments: dict[str, ArgumentRule] = Field(default_factory=dict)
+    # Sensitive data this tool is meant to receive, such as a password for a login tool.
+    accepts: frozenset[Category] = frozenset()
 
 
 class DataFlowRule(BaseModel):
@@ -46,11 +51,49 @@ class DataFlowRule(BaseModel):
     action: Literal[Action.DENY, Action.REQUIRE_APPROVAL] = Action.DENY
 
 
+class ResultAction(StrEnum):
+    ALLOW = "allow"  # Do not look.
+    MARK_PRIVATE = "mark_private"  # Pass it on, and treat the session as having private data.
+    REDACT = "redact"
+    DENY = "deny"
+
+
+class SecretsRule(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    in_arguments: Action = Action.DENY
+    in_results: ResultAction = ResultAction.REDACT
+
+
+class PersonalDataRule(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    in_arguments: Action = Action.ALLOW
+    in_results: ResultAction = ResultAction.MARK_PRIVATE
+    # Email addresses and phone numbers are left out: most agents need them.
+    kinds: frozenset[str] = PERSONAL_KINDS - {"email", "phone"}
+
+    @field_validator("kinds")
+    @classmethod
+    def _must_exist(cls, value: frozenset[str]) -> frozenset[str]:
+        if unknown := value - PERSONAL_KINDS:
+            raise ValueError(f"unknown kinds: {', '.join(sorted(unknown))}")
+        return value
+
+
+class DetectionRule(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    secrets: SecretsRule = Field(default_factory=SecretsRule)
+    personal_data: PersonalDataRule = Field(default_factory=PersonalDataRule)
+
+
 class Policy(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     version: Literal[1]
     data_flow: DataFlowRule = Field(default_factory=DataFlowRule)
+    detection: DetectionRule = Field(default_factory=DetectionRule)
     tools: dict[str, ToolRule]
 
 

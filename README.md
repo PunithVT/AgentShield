@@ -6,7 +6,8 @@ AgentShield assumes the model can be tricked. It enforces permissions outside
 the model, inspects data going in and out, and logs every decision.
 
 > **Status:** early development, not ready for production. The MCP proxy, YAML policy,
-> data-flow rule, audit log and human approvals work today. Detection is on the [roadmap](#roadmap).
+> data-flow rule, human approvals, audit log, and secret and personal data checks work today.
+> Prompt injection detection is on the [roadmap](#roadmap).
 
 ## Try it
 
@@ -69,6 +70,21 @@ depend on detecting the injection.
 - Without `--api-url`, `require_approval` simply blocks the call.
 - An approver can still be fooled by a request that looks reasonable.
 
+## Secrets and personal data
+
+AgentShield also looks for known formats in tool calls and results:
+
+| Found | In a tool call | In a tool result |
+| --- | --- | --- |
+| Secrets: API keys, tokens, private keys, passwords | Blocked | Removed before the agent sees it |
+| Personal data: payment cards, IBANs, US SSNs, Aadhaar and PAN numbers | Allowed | Passed on, and the session counts as private |
+
+You can change each action in the policy, and list a tool that is meant to receive such data
+under `accepts`. The log names what was found, never the value.
+
+**This is a best effort.** Names, addresses, encoded or split values, images and files are not
+checked, and some harmless text will match. The data-flow rule does not depend on it.
+
 ## Architecture
 
 ```mermaid
@@ -89,15 +105,16 @@ flowchart LR
 | 3. Tool result | Injection hidden in documents and web pages, leaked data |
 | 4. Final output | PII and secrets reaching the user |
 
-Only checkpoint 2 exists today; the others are planned. Checkpoints 2 and 3 run in the MCP proxy, so the agent cannot skip them.
+Checkpoint 2 works today. Checkpoint 3 checks for secrets and personal data, but not yet for
+injection. Checkpoints 1 and 4 are planned. Checkpoints 2 and 3 run in the MCP proxy, so the agent cannot skip them.
 Checkpoints 1 and 4 will be HTTP endpoints that the agent application calls.
 
-Each check returns one decision: `allow`, `deny` or `require_approval`, with `redact` planned.
+A check can allow, block or ask a person. In results it can also remove the sensitive part.
 If a check fails with an error, the request is denied.
 
 ## Tech stack
 
-Planned: Presidio, the injection classifier, LangGraph and Docker Compose. The rest is in use.
+Planned: the injection classifier, LangGraph and Docker Compose. The rest is in use.
 
 | Area | Choice | Why |
 | --- | --- | --- |
@@ -107,7 +124,7 @@ Planned: Presidio, the injection classifier, LangGraph and Docker Compose. The r
 | Policy | YAML validated by Pydantic | Readable, reviewable and strict about mistakes |
 | Frontend | React, TypeScript, Vite | Approvals and activity page |
 | Audit storage | PostgreSQL, SQLAlchemy, Alembic | Queryable history with managed schema changes; SQLite works for local use |
-| PII and secrets | Microsoft Presidio and custom regex rules | Presidio covers PII; the rules cover keys and tokens |
+| PII and secrets | Built-in patterns with checksum validation | Presidio added about 200 MB and 2.6 seconds of start-up for a few formats |
 | Injection detection | Rules first, then a classifier | Fast checks first, a model for harder cases |
 | Demo agent | LangGraph | A realistic agent to attack and protect |
 | Tests and quality | pytest, Ruff, mypy, GitHub Actions | Tests, linting and types checked on every push |
@@ -124,6 +141,7 @@ AgentShield/
 │   ├── models.py          # Shared types: Action, Label, ToolCall, Decision
 │   ├── policy/            # YAML format and decision engine
 │   ├── proxy/             # MCP proxy
+│   ├── detectors/         # Secrets and personal data
 │   ├── audit/             # Audit log, to a file or the API
 │   ├── approval.py        # Waits for a person's decision
 │   └── api/               # FastAPI service and database
@@ -137,13 +155,13 @@ AgentShield/
 └── docs/research.md       # Similar projects and trends
 ```
 
-Planned: `detectors/` and Docker files. The API runs from a source checkout only.
+Planned: Docker files. The API runs from a source checkout only.
 
 ## Roadmap
 
 - [x] **1a. Tool control:** MCP proxy, YAML policy, data-flow rule and audit file
 - [x] **1b. Approvals:** FastAPI service, PostgreSQL audit storage and a web page
-- [ ] **2. Data protection:** secret and PII detection
+- [x] **2. Data protection:** secret and PII detection
 - [ ] **3. Injection detection:** rules and a classifier
 - [ ] **4. Evaluation:** attack dataset with published results, including misses
 - [ ] **5. Demos:** the five scenarios below, with a video

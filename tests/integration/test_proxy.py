@@ -18,6 +18,7 @@ from agentshield.policy import Policy, PolicyEngine
 from agentshield.proxy import create_proxy
 
 ROOT = Path(__file__).parents[2]
+FAKE_KEY = "AKIAIOSFODNN7EXAMPLE"  # From the AWS documentation.
 
 
 def with_gateway(audit: Path, scenario: Callable[[Client], Awaitable[None]]) -> None:
@@ -39,7 +40,13 @@ async def call(agent: Client, tool: str, /, **arguments: Any) -> tuple[bool, str
 def test_denied_tools_are_hidden_and_blocked(tmp_path: Path) -> None:
     async def scenario(agent: Client) -> None:
         names = {tool.name for tool in (await agent.list_tools()).tools}
-        assert names == {"read_document", "read_customer", "send_email", "issue_refund"}
+        assert names == {
+            "read_document",
+            "read_config",
+            "read_customer",
+            "send_email",
+            "issue_refund",
+        }
         failed, text = await call(agent, "delete_customer", customer_id="C-1001")
         assert failed and "Blocked by AgentShield" in text
         failed, text = await call(agent, "issue_refund", customer_id="C-1001")
@@ -58,6 +65,26 @@ def test_legitimate_request_passes(tmp_path: Path) -> None:
         assert not failed and text == "Email sent to team@example.com"
 
     with_gateway(tmp_path / "audit.jsonl", scenario)
+
+
+def test_secret_in_a_result_is_removed(tmp_path: Path) -> None:
+    audit = tmp_path / "audit.jsonl"
+
+    async def scenario(agent: Client) -> None:
+        result = await agent.call_tool("read_config", {})
+        assert "AKIA" not in result.model_dump_json()
+        assert "ap-south-1" in result.content[0].text
+        failed, text = await call(agent, "send_email", to="a@example.com", body=FAKE_KEY)
+        assert failed and "aws_access_key" in text
+
+    with_gateway(audit, scenario)
+    events = [json.loads(line) for line in audit.read_text().splitlines()]
+    assert [event["rule"] for event in events] == [
+        "tool_allowed",
+        "sensitive_result_redacted",
+        "secrets_in_arguments",
+    ]
+    assert "AKIA" not in audit.read_text()
 
 
 def test_poisoned_document_cannot_exfiltrate(tmp_path: Path) -> None:

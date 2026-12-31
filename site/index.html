@@ -89,7 +89,7 @@
       <li><h3>Write it down</h3><p>The decision goes into the audit log. If it cannot be logged, the call is blocked.</p></li>
       <li><h3>Run or stop</h3><p>An allowed call goes to the real tool. A blocked call never reaches it.</p></li>
     </ol>
-    <p class="note">You can also mark a tool as needing approval. The call then waits until a person approves or denies it. In development: detection of secrets, personal data and injection as extra layers.</p>
+    <p class="note">You can also mark a tool as needing approval. The call then waits until a person approves or denies it. As an extra layer, known kinds of secrets are blocked in tool calls and removed from results. In development: prompt injection detection.</p>
   </div>
 </section>
 

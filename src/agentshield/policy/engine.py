@@ -3,8 +3,10 @@
 import re
 from typing import Any
 
+from agentshield.detectors import Category, find_in_value
+from agentshield.detectors.scan import SECRET_KINDS
 from agentshield.models import Action, Decision, Label, ToolCall
-from agentshield.policy.schema import Policy
+from agentshield.policy.schema import Policy, ResultAction, ToolRule
 
 
 class PolicyEngine:
@@ -46,6 +48,10 @@ class PolicyEngine:
                     reason=f"Argument '{name}' is missing or not allowed by the policy.",
                 )
 
+        sensitive = self._check_sensitive_arguments(rule, call)
+        if sensitive is not None and sensitive.action is Action.DENY:
+            return sensitive
+
         if self._completes_exfiltration_path(rule.labels):
             return Decision(
                 action=self._policy.data_flow.action,
@@ -55,6 +61,9 @@ class PolicyEngine:
                     "so sending data externally is restricted."
                 ),
             )
+
+        if sensitive is not None:
+            return sensitive
 
         if rule.action is Action.REQUIRE_APPROVAL:
             return Decision(
@@ -72,6 +81,45 @@ class PolicyEngine:
         rule = self._policy.tools.get(call.name)
         if rule is not None:
             self._seen |= rule.labels & {Label.UNTRUSTED, Label.PRIVATE}
+
+    def record_private(self) -> None:
+        """Remember that a result held private data, whatever its tool's labels say."""
+        self._seen.add(Label.PRIVATE)
+
+    def result_checks(self) -> dict[ResultAction, frozenset[str]]:
+        """Which kinds of sensitive data to look for in results, by what to do with them."""
+        detection = self._policy.detection
+        checks: dict[ResultAction, frozenset[str]] = {}
+        for action, kinds in (
+            (detection.secrets.in_results, SECRET_KINDS),
+            (detection.personal_data.in_results, detection.personal_data.kinds),
+        ):
+            checks[action] = checks.get(action, frozenset()) | kinds
+        checks.pop(ResultAction.ALLOW, None)
+        return checks
+
+    def _check_sensitive_arguments(self, rule: ToolRule, call: ToolCall) -> Decision | None:
+        """Return the strictest decision, or None if nothing sensitive was found."""
+        detection = self._policy.detection
+        found: list[Decision] = []
+        for category, action, kinds in (
+            (Category.SECRETS, detection.secrets.in_arguments, SECRET_KINDS),
+            (
+                Category.PERSONAL_DATA,
+                detection.personal_data.in_arguments,
+                detection.personal_data.kinds,
+            ),
+        ):
+            if action is Action.ALLOW or category in rule.accepts:
+                continue
+            if names := find_in_value(call.arguments, kinds):
+                reason = (
+                    f"The arguments seem to contain sensitive data: {', '.join(sorted(names))}."
+                )
+                found.append(
+                    Decision(action=action, rule=f"{category}_in_arguments", reason=reason)
+                )
+        return min(found, key=lambda item: item.action is not Action.DENY, default=None)
 
     def _completes_exfiltration_path(self, labels: frozenset[Label]) -> bool:
         # A tool's own private data can leave in the same call. Its own untrusted

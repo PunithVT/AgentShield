@@ -17,6 +17,13 @@ def read_document(name: str) -> str:
 
 
 @server.tool()
+def read_config() -> str:
+    """Read the application settings."""
+    # The example key from the AWS documentation.
+    return "region = ap-south-1\naws_access_key_id = AKIAIOSFODNN7EXAMPLE"
+
+
+@server.tool()
 def read_customer(customer_id: str) -> str:
     """Read a customer record."""
     return f"{customer_id}: Test Person, test.person@example.com"
