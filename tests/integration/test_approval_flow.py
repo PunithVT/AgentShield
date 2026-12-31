@@ -25,6 +25,7 @@ from bufferstop.audit import ApiAuditLog
 from bufferstop.models import Action, Decision, Label, ToolCall
 from bufferstop.policy import Policy, PolicyEngine
 from bufferstop.proxy import create_proxy
+from bufferstop.proxy.server import _apply_answer
 
 SESSION = "session-1"
 TOOLS: dict[str, Any] = {
@@ -464,3 +465,41 @@ def test_real_processes(tmp_path: Path) -> None:
         server.terminate()
         server.wait(10)
     assert GATEWAY not in log.read_text() and OPERATOR not in log.read_text()
+
+
+def test_cancelling_while_the_approval_is_being_created_withdraws_it() -> None:
+    sent: list[str] = []
+    answer = {"id": "00000000-0000-4000-8000-000000000001", "status": "pending"}
+
+    async def serve(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request.method)
+        await asyncio.sleep(0.05)
+        return httpx2.Response(201 if request.method == "POST" else 200, json=answer)
+
+    async def go() -> None:
+        client = ApiClient("http://localhost", GATEWAY, httpx2.MockTransport(serve))
+        decision = Decision(action=Action.REQUIRE_APPROVAL, rule="r", reason="r")
+        asking = ApiApprover(client, SESSION, 60).ask(ToolCall(name="refund"), decision)
+        task = asyncio.create_task(asking)
+        await asyncio.sleep(0.02)
+        assert sent == ["POST"]
+        task.cancel()
+        await asyncio.wait([task])
+        assert task.cancelled() and sent == ["POST", "DELETE"]
+
+    asyncio.run(go())
+
+
+def test_approval_does_not_cover_a_reason_the_person_was_not_shown() -> None:
+    policy = {
+        "version": 1,
+        "tools": {"post": {"action": "allow", "labels": ["external"]}},
+        "detection": {"personal_data": {"in_arguments": "require_approval"}},
+    }
+    engine = PolicyEngine(Policy.model_validate(policy))
+    call = ToolCall(name="post", arguments={"a": "4111 1111 1111 1111 q7Rt2XvB9mKp4LzN8wYc3HdF"})
+    approved = Decision(action=Action.ALLOW, rule="approved_by_human", reason="")
+    asked = engine.evaluate(call)
+    assert _apply_answer(asked, approved, engine.evaluate(call)) == approved
+    engine.record_private()
+    assert _apply_answer(asked, approved, engine.evaluate(call)).rule == "approval_outdated"

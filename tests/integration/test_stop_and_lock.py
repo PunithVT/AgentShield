@@ -4,7 +4,8 @@ import asyncio
 import json
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from conftest import GATEWAY, OPERATOR, ROOT, migrate
 from fastapi.testclient import TestClient
 from mcp import Client, MCPError
 from mcp.server.lowlevel import Server
+from mcp.shared.exceptions import ConnectionClosedError
 from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 
 from bufferstop.api import Settings, create_app
@@ -24,6 +26,7 @@ from bufferstop.policy import Policy, PolicyEngine
 from bufferstop.proxy import create_proxy
 from bufferstop.proxy.tool_lock import ToolLock, ToolLockError, describe, load_lock, save_lock
 from bufferstop.stop import ApiStop, StopFile
+from bufferstop.transport import HttpUpstream
 
 POLICY = {"version": 1, "tools": {name: {"action": "allow"} for name in ("read", "write")}}
 AS_OPERATOR = {"Authorization": f"Bearer {OPERATOR}"}
@@ -45,6 +48,7 @@ class World:
         self.hang = False
         self.during_write: Callable[[], Awaitable[None]] | None = None
         self.agent: Client
+        self.engine: PolicyEngine
 
     async def write(self, call: ToolCall, decision: Decision, seen: frozenset[Label]) -> None:
         self.events.append((call.name, decision.action, decision.rule))
@@ -77,9 +81,10 @@ def play(scenario: Callable[[World], Awaitable[None]], **options: Any) -> None:
             "tools", on_list_tools=world.list_tools, on_call_tool=world.call_tool
         )
         engine = PolicyEngine(Policy.model_validate(POLICY))
-        async with Client(tools) as upstream:
+        async with Client(tools) as client:
+            upstream = options.pop("connect", lambda client: client)(client)
             async with Client(create_proxy(upstream, engine, world, **options)) as agent:
-                world.agent = agent
+                world.agent, world.engine = agent, engine
                 await scenario(world)
 
     asyncio.run(asyncio.wait_for(go(), 10))
@@ -132,6 +137,8 @@ class Switch:
     stopped = False
 
     async def is_stopped(self) -> bool:
+        if self.stopped is None:
+            raise OSError("unknown")
         return self.stopped
 
 
@@ -459,3 +466,71 @@ def test_changed_tool_is_logged_later_if_the_first_write_fails() -> None:
         assert world.events == [("read", "deny", "tool_changed")]
 
     play(scenario)
+
+
+@pytest.mark.parametrize("reason", ["stop", "unknown stop", "changed tool"])
+def test_call_that_waited_for_a_connection_is_checked_again(reason: str) -> None:
+    switch = Switch()
+
+    class Reconnecting:
+        def __init__(self, client: Client) -> None:
+            self.client = client
+            self.before = lambda: None
+
+        @asynccontextmanager
+        async def session(self) -> AsyncIterator[Client]:
+            self.before()
+            yield self.client
+
+    made: list[Reconnecting] = []
+
+    def connect(client: Client) -> Reconnecting:
+        made.append(Reconnecting(client))
+        return made[0]
+
+    async def scenario(world: World) -> None:
+        await world.names()
+
+        def during_wait() -> None:
+            if reason == "stop":
+                switch.stopped = True
+            elif reason == "unknown stop":
+                switch.stopped = None  # type: ignore[assignment]
+            else:
+                world.engine.block("read", "The tool changed during the session.")
+
+        made[0].before = during_wait
+        assert "Blocked by Bufferstop" in await world.call("read")
+        rule = {"stop": "stopped", "unknown stop": "check_failed", "changed tool": "tool_changed"}
+        assert world.ran == [] and world.events[-1] == ("read", "deny", rule[reason])
+
+    play(scenario, switches=[switch], connect=connect)
+
+
+def test_one_failed_call_does_not_end_the_others() -> None:
+    opened: list[str] = []
+
+    async def nothing(*_: Any) -> ListToolsResult:
+        return ListToolsResult(tools=[])
+
+    def connect() -> Client:
+        opened.append("connection")
+        return Client(Server("tools", on_list_tools=nothing))
+
+    async def go() -> None:
+        async with anyio.create_task_group() as tasks:
+            upstream = HttpUpstream(connect, tasks)
+            async with upstream.session() as slow:
+                with pytest.raises(ConnectionClosedError):
+                    async with upstream.session() as cut:
+                        assert cut is slow
+                        raise ConnectionClosedError(-32000, "closed")
+                async with upstream.session() as other:
+                    assert other is not slow and opened == ["connection"] * 2
+                await asyncio.sleep(0.05)
+                assert (await slow.list_tools()).tools == []
+            async with upstream.session() as last:
+                assert last is other
+            tasks.cancel_scope.cancel()
+
+    asyncio.run(asyncio.wait_for(go(), 10))

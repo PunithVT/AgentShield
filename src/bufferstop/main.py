@@ -24,7 +24,13 @@ from bufferstop.proxy.tool_lock import ToolLock, ToolLockError, list_all, load_l
 from bufferstop.stop import ApiStop, StopFile, StopSwitch
 from bufferstop.text import clean
 from bufferstop.tokens import AGENT_TOKEN, GATEWAY_TOKEN, ConfigError, read_token
-from bufferstop.transport import LOOPBACK, UpstreamError, connect_upstream, serve_agent
+from bufferstop.transport import (
+    LOOPBACK,
+    UpstreamError,
+    check_sandbox,
+    connect_upstream,
+    serve_agent,
+)
 
 DEFAULT_AUDIT_LOG = Path("bufferstop-audit.jsonl")
 _LIST_ERRORS = (UpstreamError, MCPError, httpx2.HTTPError, ToolLockError, ValidationError)
@@ -90,6 +96,30 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         metavar="PORT",
         help=f"serve the agent at http://{LOOPBACK}:PORT/mcp instead of stdio, using {AGENT_TOKEN}",
     )
+    parser.add_argument(
+        "--sandbox",
+        action="store_true",
+        help="run the tool server without access to your files or the network (Linux)",
+    )
+    parser.add_argument(
+        "--allow-read",
+        type=Path,
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="file or folder the sandbox may read (repeatable)",
+    )
+    parser.add_argument(
+        "--allow-write",
+        type=Path,
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="file or folder the sandbox may read and change (repeatable)",
+    )
+    parser.add_argument(
+        "--allow-network", action="store_true", help="let the sandbox use the network"
+    )
     parser.add_argument("command", nargs="*", help="tool server command, after --")
     args = parser.parse_args(argv)
     if args.api_url is not None and args.audit_log is not None:
@@ -100,6 +130,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         parser.error("--env only works with a tool server command")
     if args.url is None and args.url_token_env is not None:
         parser.error("--url-token-env needs --url")
+    if args.sandbox and args.url is not None:
+        parser.error("--sandbox only works with a tool server command")
+    if not args.sandbox and (args.allow_read or args.allow_write or args.allow_network):
+        parser.error("--allow-read, --allow-write and --allow-network need --sandbox")
     if args.update_lock and args.tools_lock is None:
         parser.error("--update-lock needs --tools-lock")
     if args.stop_file is not None and not args.stop_file.parent.is_dir():
@@ -122,6 +156,8 @@ def _port(value: str) -> int:
 
 def _check_connections(args: argparse.Namespace) -> None:
     """Report mistakes before anything is started."""
+    writes_file = args.api_url is None and not args.update_lock
+    check_sandbox(args, (args.audit_log or DEFAULT_AUDIT_LOG) if writes_file else None)
     if args.url is not None:
         check_url(args.url, "the tool server URL")
     if args.url_token_env is not None:
@@ -144,7 +180,9 @@ async def _update_lock(args: argparse.Namespace, policy: Policy) -> None:
     tools: list[Tool] | None = None
     try:
         async with connect_upstream(args) as upstream:
-            tools = [tool for tool in await list_all(upstream) if engine.is_visible(tool.name)]
+            async with upstream.session() as client:
+                listed = await list_all(client)
+            tools = [tool for tool in listed if engine.is_visible(tool.name)]
     except* _LIST_ERRORS as failed:  # The client can wrap errors in a group.
         logging.getLogger(__name__).debug("Listing failed", exc_info=failed)
     if tools is None:

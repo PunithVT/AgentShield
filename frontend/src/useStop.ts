@@ -31,7 +31,9 @@ export function useStop(api: Api): StopControl {
   const [failure, setFailure] = useState<Failure | null>(null);
   /** The newest press. An answer to an older one is ignored. */
   const press = useRef(0);
-  const pending = useRef<{ wanted: boolean; settled: Promise<unknown> } | null>(null);
+  const pending = useRef<{ wanted: boolean } | null>(null);
+  /** Settles when no restart is on its way to the server. Null if there is none. */
+  const restarts = useRef<Promise<unknown> | null>(null);
 
   const load = useCallback((signal: AbortSignal) => api.stopState(signal), [api]);
   const apply = useCallback((next: StopState) => {
@@ -52,7 +54,14 @@ export function useStop(api: Api): StopControl {
       const own = ++press.current;
       const isNewest = (): boolean => press.current === own;
       const request = api.setStop(wanted);
-      pending.current = { wanted, settled: request.catch(() => undefined) };
+      pending.current = { wanted };
+      const overtaken = restarts.current;
+      if (!wanted) {
+        const settled = Promise.all([overtaken, request.catch(() => undefined)]).then(() => {
+          if (restarts.current === settled) restarts.current = null;
+        });
+        restarts.current = settled;
+      }
       setSending(wanted ? "stop" : "restart");
       setFailure(null);
 
@@ -74,9 +83,9 @@ export function useStop(api: Api): StopControl {
       // Cancels any check that began before the press.
       refresh();
 
-      if (earlier === null) return;
+      if (!wanted || overtaken === null) return;
       // The restart that was overtaken may still reach the server after the stop.
-      await earlier.settled;
+      await overtaken;
       if (!isNewest()) return;
       try {
         await api.setStop(true);

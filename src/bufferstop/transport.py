@@ -1,30 +1,36 @@
 """Connections to the tool server and from the agent."""
 
 import argparse
+import codecs
 import hmac
 import logging
 import os
 import socket
-from collections.abc import AsyncIterator, Callable
-from contextlib import AsyncExitStack, asynccontextmanager
-from typing import Any
+import sys
+import threading
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, TextIO
 
 import anyio
 import httpx2
 import uvicorn
 from anyio.abc import TaskGroup, TaskStatus
 from mcp import Client, StdioServerParameters
+from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import ConnectionClosedError, SessionNotFoundError
-from mcp.types import CallToolResult, ListToolsResult
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from bufferstop.api_client import check_url
-from bufferstop.proxy.tool_lock import Upstream
-from bufferstop.tokens import AGENT_TOKEN, read_token
+from bufferstop.proxy.upstream import DirectUpstream, ToolClient, Upstream
+from bufferstop.sandbox import Sandbox
+from bufferstop.tokens import AGENT_TOKEN, ConfigError, read_token
 
 LOOPBACK = "127.0.0.1"
 
@@ -43,13 +49,19 @@ class UpstreamError(Exception):
 async def connect_upstream(args: argparse.Namespace) -> AsyncIterator[Upstream]:
     """Start the tool server as a process, or connect to it over Streamable HTTP."""
     if args.url is None:
+        command = _sandbox(args).wrap(args.command) if args.sandbox else args.command
         server = StdioServerParameters(
-            command=args.command[0],
-            args=args.command[1:],
+            command=command[0],
+            args=command[1:],
             env={name: os.environ[name] for name in args.env},
         )
-        async with _opened(Client(server)) as client:
-            yield client
+        if not args.sandbox:
+            async with _opened(Client(server)) as client:
+                yield DirectUpstream(client)
+            return
+        with _separate_errors() as errors:
+            async with _opened(Client(stdio_client(server, errlog=errors))) as client:
+                yield DirectUpstream(client)
         return
     url, loopback = check_url(args.url, "the tool server URL")
     headers = {}
@@ -76,9 +88,50 @@ async def connect_upstream(args: argparse.Namespace) -> AsyncIterator[Upstream]:
 
         async with anyio.create_task_group() as tasks:
             upstream = HttpUpstream(connect, tasks)
-            await upstream.connect()
+            async with upstream.session():
+                pass  # Report a server that cannot be reached before serving the agent.
             yield upstream
             tasks.cancel_scope.cancel()
+
+
+def _sandbox(args: argparse.Namespace) -> Sandbox:
+    return Sandbox(tuple(args.allow_read), tuple(args.allow_write), args.allow_network)
+
+
+def check_sandbox(args: argparse.Namespace, audit_log: Path | None) -> None:
+    """Report mistakes before anything is started."""
+    if not args.sandbox:
+        return
+    sandbox = _sandbox(args)
+    sandbox.wrap(args.command)
+    own = (args.policy, args.tools_lock, args.stop_file, audit_log, Path(sys.prefix))
+    for path in (*own, Path(__file__).parent):
+        if path is not None and sandbox.can_change(path):
+            raise ConfigError(f"--allow-write must not include {path}, which protects the gateway")
+
+
+@contextmanager
+def _separate_errors() -> Iterator[TextIO]:
+    """Give the server a pipe for its errors, and copy them to ours.
+
+    With our own stderr it could read what is typed in the terminal, or empty a log file.
+    """
+    source, target = os.pipe()
+
+    def copy() -> None:
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        with open(source, "rb", buffering=0) as errors:
+            while chunk := errors.read(4096):
+                # Without control characters, which could change what a terminal shows.
+                text = decoder.decode(chunk)
+                sys.stderr.write("".join(c for c in text if c in "\n\t" or c.isprintable()))
+                sys.stderr.flush()
+
+    copier = threading.Thread(target=copy, daemon=True)
+    copier.start()
+    with open(target, "w", encoding="utf-8") as errors:
+        yield errors
+    copier.join(2)
 
 
 class HttpUpstream:
@@ -91,50 +144,58 @@ class HttpUpstream:
         self._connect = connect
         self._tasks = tasks
         self._lock = anyio.Lock()
-        self._current: tuple[Client, anyio.Event] | None = None
-
-    async def list_tools(self, *, cursor: str | None = None) -> ListToolsResult:
-        async with self._session() as client:
-            return await client.list_tools(cursor=cursor)
-
-    async def call_tool(self, name: str, arguments: dict[str, Any]) -> CallToolResult:
-        async with self._session() as client:
-            return await client.call_tool(name, arguments)
-
-    async def connect(self) -> tuple[Client, anyio.Event]:
-        async with self._lock:
-            if self._current is None:
-                done = anyio.Event()
-                self._current = (await self._tasks.start(self._hold, done), done)
-            return self._current
+        self._current: _Connection | None = None
 
     @asynccontextmanager
-    async def _session(self) -> AsyncIterator[Client]:
-        client, done = await self.connect()
+    async def session(self) -> AsyncIterator[ToolClient]:
+        connection = await self._join()
         try:
-            yield client
+            yield connection.client
         except (SessionNotFoundError, ConnectionClosedError):
-            self._forget(done)
+            self._retire(connection)
             raise
+        finally:
+            connection.users -= 1
+            self._close_if_unused(connection)
 
-    def _forget(self, done: anyio.Event) -> None:
-        if self._current is not None and self._current[1] is done:
+    async def _join(self) -> "_Connection":
+        async with self._lock:
+            if self._current is None:
+                self._current = await self._tasks.start(self._hold)
+            self._current.users += 1
+            return self._current
+
+    def _retire(self, connection: "_Connection") -> None:
+        """New calls connect again. Calls that are still running keep the old connection."""
+        connection.retired = True
+        if self._current is connection:
             self._current = None
-        done.set()
 
-    async def _hold(self, done: anyio.Event, *, task_status: TaskStatus[Client]) -> None:
+    def _close_if_unused(self, connection: "_Connection") -> None:
+        if connection.retired and connection.users == 0:
+            connection.done.set()
+
+    async def _hold(self, *, task_status: TaskStatus["_Connection"]) -> None:
         """Keep one connection open. It must be opened and closed by the same task."""
-        started = False
+        connection = None
         try:
             async with _opened(self._connect()) as client:
-                started = True
-                task_status.started(client)
-                await done.wait()
+                connection = _Connection(client)
+                task_status.started(connection)
+                await connection.done.wait()
         except Exception as exc:
-            if not started:
+            if connection is None:
                 raise
             logger.warning("The connection to the tool server ended (%s)", type(exc).__name__)
-            self._forget(done)
+            self._retire(connection)
+
+
+@dataclass(eq=False)
+class _Connection:
+    client: Client
+    done: anyio.Event = field(default_factory=anyio.Event)
+    users: int = 0
+    retired: bool = False
 
 
 @asynccontextmanager

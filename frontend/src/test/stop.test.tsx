@@ -154,3 +154,34 @@ test("a stop is always sent, even if the page already shows one", async () => {
   await pass(200);
   expect(server.stop.stopped).toBe(true);
 });
+
+test.each([false, true])(
+  "a restart that arrives late cannot undo two presses of stop (first one failed: %s)",
+  async (fails) => {
+    server.stop = { stopped: true, changed_at: null };
+    await open();
+    let puts = 0;
+    server.intercept = ({ method, body }) => {
+      if (method !== "PUT") return undefined;
+      puts += 1;
+      if ((body as { stopped: boolean }).stopped) {
+        return fails && puts === 2 ? json(500, {}) : undefined;
+      }
+      return new Promise((resolve) =>
+        setTimeout(() => {
+          server.stop = { stopped: false, changed_at: null };
+          resolve(json(200, server.stop));
+        }, 3_000),
+      );
+    };
+    fireEvent.click(screen.getByRole("button", { name: "Allow tool calls again" }));
+    await pass(200);
+    for (let press = 0; press < 2; press += 1) {
+      fireEvent.click(screen.getByRole("button", { name: /^Stop/ }));
+      await pass(300);
+    }
+    await pass(6_000);
+    expect(server.stop.stopped).toBe(true);
+    expect(screen.getByText("All tool calls are blocked")).toBeInTheDocument();
+  },
+);

@@ -6,10 +6,10 @@ from enum import StrEnum
 from typing import Protocol
 from uuid import UUID
 
-import anyio
 from pydantic import BaseModel, ValidationError
 
 from bufferstop.api_client import ApiClient, ApiError, ApiUnavailableError
+from bufferstop.finish import finish
 from bufferstop.models import Decision, ToolCall
 from bufferstop.text import clean, display_arguments
 
@@ -79,10 +79,9 @@ class ApiApprover:
             raise ApprovalError("The approval service did not give a valid answer.") from None
 
     async def _wait(self, body: dict[str, object]) -> ApprovalStatus:
-        # Shielded, because a request cancelled half-way could leave an approval
-        # whose id is unknown and which cannot be withdrawn.
-        with anyio.CancelScope(shield=True):
-            answer = await self._client.post("/api/gateway/approvals", body)
+        # A request cancelled half-way could leave an approval whose id is unknown and
+        # which cannot be withdrawn.
+        answer = await finish(self._client.post("/api/gateway/approvals", body))
         created = _Approval.model_validate(answer)
         path = f"/api/gateway/approvals/{created.id}"
         try:
@@ -109,8 +108,7 @@ class ApiApprover:
 
     async def _withdraw(self, path: str) -> None:
         """Take the request off the operator's page, because nobody waits for it now."""
-        with anyio.CancelScope(shield=True):
-            try:
-                await self._client.delete(path)
-            except ApiError:
-                logger.warning("Could not withdraw an approval; it stays until it expires")
+        try:
+            await finish(self._client.delete(path))
+        except ApiError:
+            logger.warning("Could not withdraw an approval; it stays until it expires")

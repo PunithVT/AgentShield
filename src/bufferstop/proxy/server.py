@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from typing import Any
 
 import anyio
-from mcp import MCPError
+from mcp import Client, MCPError
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
 from mcp.types import (
@@ -26,10 +26,12 @@ from mcp.types import (
 
 from bufferstop.approval import ApprovalError, ApprovalStatus, Approver
 from bufferstop.audit import AuditLog
+from bufferstop.finish import finish
 from bufferstop.models import Action, Decision, ToolCall
 from bufferstop.policy import PolicyEngine
 from bufferstop.proxy.results import check_description, check_result
-from bufferstop.proxy.tool_lock import ToolLock, Upstream, list_all
+from bufferstop.proxy.tool_lock import ToolLock, list_all
+from bufferstop.proxy.upstream import DirectUpstream, Upstream
 from bufferstop.stop import StopSwitch
 
 logger = logging.getLogger(__name__)
@@ -67,7 +69,7 @@ _CANCELLED = Decision(
 
 
 def create_proxy(
-    upstream: Upstream,
+    upstream: Client | Upstream,
     engine: PolicyEngine,
     audit: AuditLog,
     approver: Approver | None = None,
@@ -80,6 +82,7 @@ def create_proxy(
     Without an approver, calls that need approval are blocked. Without a lock from a
     file, a tool is only compared with its first appearance in the session.
     """
+    server = DirectUpstream(upstream) if isinstance(upstream, Client) else upstream
     tool_lock = lock or ToolLock()
     flagged: set[str] = set()  # Tools whose description was already logged.
     unlogged: dict[str, Decision] = {}  # Blocked tools. Kept until the log write works.
@@ -92,23 +95,26 @@ def create_proxy(
             problem = tool_lock.check(tool)
             if problem is not None:
                 unlogged[tool.name] = engine.block(tool.name, problem)
-        with anyio.CancelScope(shield=True):
-            for name, decision in list(unlogged.items()):
-                await audit.write(ToolCall(name=name, arguments={}), decision, engine.seen)
-                unlogged.pop(name, None)
-            for tool in tools:
-                if not engine.is_visible(tool.name):
-                    continue
-                seen = engine.seen
-                found = check_description(tool, engine)
-                if found is not None and tool.name not in flagged:
-                    await audit.write(ToolCall(name=tool.name, arguments={}), found, seen)
-                    flagged.add(tool.name)
+        await finish(log_findings(tools))
         return [tool for tool in tools if engine.is_visible(tool.name)]
+
+    async def log_findings(tools: list[Tool]) -> None:
+        for name, decision in list(unlogged.items()):
+            await audit.write(ToolCall(name=name, arguments={}), decision, engine.seen)
+            unlogged.pop(name, None)
+        for tool in tools:
+            if not engine.is_visible(tool.name):
+                continue
+            seen = engine.seen
+            found = check_description(tool, engine)
+            if found is not None and tool.name not in flagged:
+                await audit.write(ToolCall(name=tool.name, arguments={}), found, seen)
+                flagged.add(tool.name)
 
     async def fetch_and_review() -> list[Tool]:
         with anyio.fail_after(_LIST_TIMEOUT):
-            tools = await list_all(upstream)
+            async with server.session() as client:
+                tools = await list_all(client)
         return await review(tools)
 
     async def ensure_checked(call: ToolCall) -> str | None:
@@ -132,11 +138,21 @@ def create_proxy(
         return None
 
     async def _log_denial(call: ToolCall, decision: Decision) -> None:
-        with anyio.CancelScope(shield=True):
-            try:
-                await audit.write(call, decision, engine.seen)
-            except Exception as exc:
-                _log_failure("Could not log a denied call", exc)
+        try:
+            await finish(audit.write(call, decision, engine.seen))
+        except Exception as exc:
+            _log_failure("Could not log a denied call", exc)
+
+    async def late_refusal(call: ToolCall) -> Decision | None:
+        """Writing the log and connecting take time. A stop or a changed tool must still count."""
+        try:
+            refusal = _STOPPED if await _is_stopped(switches) else engine.blocked(call.name)
+        except Exception as exc:
+            _log_failure("Last check failed; denying the call", exc)
+            refusal = _CHECK_FAILED
+        if refusal is not None:
+            await _log_denial(call, refusal)
+        return refusal
 
     async def list_tools(
         _: ServerRequestContext[Any], params: PaginatedRequestParams | None
@@ -169,7 +185,12 @@ def create_proxy(
             return _blocked(refusal)
 
         try:
-            result = await upstream.call_tool(call.name, call.arguments)
+            async with server.session() as client:
+                # Nothing may be awaited between this check and sending the call.
+                refused = await late_refusal(call)
+                if refused is not None:
+                    return _blocked(refused.reason)
+                result = await client.call_tool(call.name, call.arguments)
         except Exception as exc:
             _log_failure("Tool server failed", exc)
             return _error("The tool server failed to complete the call.")
@@ -178,8 +199,7 @@ def create_proxy(
             seen = engine.seen
             result, decision = check_result(result, engine)
             if decision is not None:
-                with anyio.CancelScope(shield=True):
-                    await audit.write(call, decision, seen)
+                await finish(audit.write(call, decision, seen))
         except Exception as exc:
             _log_failure("Result check failed; withholding the result", exc)
             return _blocked("The tool ran, but its result could not be checked and was withheld.")
@@ -235,8 +255,8 @@ async def _settle(
     call could be judged while the log is being written, without knowing about this one.
     If logging then fails, the labels stay: that can only make the session stricter.
     """
-    # Shielded, or an agent could cancel its request to keep a denied call out of the log.
-    with anyio.CancelScope(shield=True):
+
+    async def decide_and_log() -> Decision:
         stopped = await _is_stopped(switches)
         seen = engine.seen
         decision = _STOPPED if stopped else engine.evaluate(call)
@@ -245,14 +265,10 @@ async def _settle(
         if decision.action is Action.ALLOW:
             engine.record(call)
         await audit.write(call, decision, seen)
-        if decision.action is Action.ALLOW:
-            # Writing the log takes time. A stop or a changed tool must still count.
-            stopped = await _is_stopped(switches)
-            late = _STOPPED if stopped else engine.blocked(call.name)
-            if late is not None:
-                await audit.write(call, late, engine.seen)
-                return late
-    return decision
+        return decision
+
+    # An agent could otherwise cancel its request to keep a denied call out of the log.
+    return await finish(decide_and_log())
 
 
 async def _is_stopped(switches: Sequence[StopSwitch]) -> bool:
@@ -268,7 +284,7 @@ def _apply_answer(asked: Decision, answer: Decision, current: Decision) -> Decis
         return answer
     if current.action is Action.DENY:
         return current
-    if current.action is Action.REQUIRE_APPROVAL and current.rule != asked.rule:
+    if current.action is Action.REQUIRE_APPROVAL and current != asked:
         return Decision(
             action=Action.DENY,
             rule="approval_outdated",

@@ -6,7 +6,7 @@ Bufferstop assumes the model can be tricked. It enforces permissions outside
 the model, inspects data going in and out, and logs every decision.
 
 > **Status:** early development, not ready for production. The MCP proxy, YAML policy,
-> data-flow rule, human approvals, kill switch, tool lock, audit log, and checks for secrets,
+> data-flow rule, human approvals, kill switch, tool lock, sandbox, audit log, and checks for secrets,
 > personal data and prompt injection work today. See the [roadmap](#roadmap).
 
 ## Try it
@@ -72,6 +72,26 @@ down, it is blocked. Set your agent's own tool timeout higher than this.
 The gateway token cannot approve anything. Never give the operator token, the `.env` file or
 the database to an agent. An agent that runs as your user and can read your files could take them.
 Arguments are erased once a request is decided, expires or is withdrawn.
+
+## Put the tool server in a sandbox
+
+On Linux with [bubblewrap](https://github.com/containers/bubblewrap) installed, `--sandbox` runs the
+tool server where it cannot see your files, your other programs or the network. It needs no Docker
+and no root access. Share only what the server needs:
+
+```bash
+uv run bufferstop --policy policy.yaml --sandbox --allow-read ~/notes --allow-write ~/notes/out -- your-server-command
+```
+
+- System programs and libraries in `/usr` stay readable. If the server is installed in your home
+  folder, for example in a virtual environment, share that folder with `--allow-read` too.
+- `--allow-network` turns the network on, including services on this machine.
+- `--allow-write` must not include the policy, the tool lock, the stop file or the audit log. A
+  folder inside a writable one cannot be shared separately. The server can leave links in a
+  writable folder, so do not share paths inside it in a later run either.
+- If the sandbox cannot start, the server does not start either.
+- It protects against the tool server, not the agent. It shares the Linux kernel, so it is weaker
+  than a virtual machine.
 
 ## Stop everything
 
@@ -205,6 +225,7 @@ bufferstop/
 │   ├── audit/             # Audit log, to a file or the API
 │   ├── approval.py        # Waits for a person's decision
 │   ├── stop.py            # Kill switch
+│   ├── sandbox.py         # Limits what a tool server can reach
 │   ├── transport.py       # Connections over stdio and HTTP
 │   └── api/               # FastAPI service and database
 ├── frontend/              # React page for approvals and activity
@@ -230,7 +251,8 @@ Planned: Docker files. The API runs from a source checkout only.
 - [ ] **4. Evaluation:** attack dataset with published results, including misses
 - [x] **5a. Streamable HTTP:** for tool servers and agents
 - [ ] **5b. WebSocket**
-- [ ] **6. Containment:** a process sandbox, and a single file to install
+- [x] **6a. Process sandbox** for tool servers on Linux
+- [ ] **6b. Single file to install**
 - [ ] **7. Demos:** the five scenarios below, with a video
 
 ## Demo scenarios

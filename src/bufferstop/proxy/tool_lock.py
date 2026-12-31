@@ -5,20 +5,14 @@ A server can show harmless tools at first and swap in poisoned descriptions late
 
 import json
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Literal
 
-from mcp.types import CallToolResult, ListToolsResult, Tool
+from mcp.types import Tool
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from bufferstop.proxy.upstream import ToolClient
+
 _MAX_PAGES = 100
-
-
-class Upstream(Protocol):
-    """The connection to the real tool server, such as an MCP client."""
-
-    async def list_tools(self, *, cursor: str | None = None) -> ListToolsResult: ...
-
-    async def call_tool(self, name: str, arguments: dict[str, Any]) -> CallToolResult: ...
 
 
 class ToolLockError(Exception):
@@ -62,11 +56,11 @@ def describe(tool: Tool) -> dict[str, Any]:
     return tool.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
-async def list_all(upstream: Upstream) -> list[Tool]:
+async def list_all(client: ToolClient) -> list[Tool]:
     tools: list[Tool] = []
     cursor = None
     for _ in range(_MAX_PAGES):
-        page = await upstream.list_tools(cursor=cursor)
+        page = await client.list_tools(cursor=cursor)
         tools += page.tools
         cursor = page.next_cursor
         if cursor is None:
