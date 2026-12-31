@@ -21,6 +21,7 @@ class PolicyEngine:
         self._policy = policy
         self._seen: set[Label] = set()
         self._blocked: dict[str, Decision] = {}
+        self._chain_steps_done = [0] * len(policy.chains)
 
     @property
     def seen(self) -> frozenset[Label]:
@@ -67,6 +68,7 @@ class PolicyEngine:
             for finding in (
                 self._check_sensitive_arguments(rule, call),
                 self._check_random_text(rule, call),
+                *self._check_chains(rule, call),
             )
             if finding is not None
         ]
@@ -106,6 +108,13 @@ class PolicyEngine:
         rule = self._policy.tools.get(call.name)
         if rule is not None:
             self._seen |= rule.labels & {Label.UNTRUSTED, Label.PRIVATE}
+            for index, chain in enumerate(self._policy.chains):
+                done = self._chain_steps_done[index]
+                # The last step is never marked as done, so the chain keeps applying.
+                if done < len(chain.steps) - 1 and chain.steps[done].matches(
+                    call.name, rule.labels
+                ):
+                    self._chain_steps_done[index] += 1
 
     def record_private(self) -> None:
         """Remember that a result held private data, whatever its tool's labels say."""
@@ -175,6 +184,17 @@ class PolicyEngine:
                 "looks random, like a key or encoded data."
             ),
         )
+
+    def _check_chains(self, rule: ToolRule, call: ToolCall) -> list[Decision]:
+        return [
+            Decision(
+                action=chain.action,
+                rule=f"chain:{chain.name}",
+                reason=f"This call would complete the restricted chain '{chain.name}'.",
+            )
+            for chain, done in zip(self._policy.chains, self._chain_steps_done, strict=True)
+            if done == len(chain.steps) - 1 and chain.steps[-1].matches(call.name, rule.labels)
+        ]
 
     def _has_private_data(self, labels: frozenset[Label]) -> bool:
         # A tool's own private data can leave in the same call.

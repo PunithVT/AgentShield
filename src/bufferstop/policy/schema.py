@@ -4,10 +4,10 @@ import re
 from collections.abc import Hashable
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from bufferstop.detectors import Category
 from bufferstop.detectors.scan import PERSONAL_KINDS
@@ -48,6 +48,37 @@ class DataFlowRule(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    action: Literal[Action.DENY, Action.REQUIRE_APPROVAL] = Action.DENY
+
+
+class ChainStep(BaseModel):
+    """One call in a chain: any of these tools, or any tool with this label."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    tools: frozenset[str] = frozenset()
+    label: Label | None = None
+
+    @model_validator(mode="after")
+    def _must_match_something(self) -> Self:
+        if bool(self.tools) == (self.label is not None):
+            raise ValueError("a step needs either tools or a label")
+        return self
+
+    def matches(self, tool: str, labels: frozenset[Label]) -> bool:
+        return tool in self.tools or self.label in labels
+
+
+class ChainRule(BaseModel):
+    """Restricts the last step once the earlier steps have run in this order.
+
+    Other calls in between do not matter, and the session never forgets a step.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str = Field(pattern=r"^[a-z0-9_-]{1,50}$")
+    steps: tuple[ChainStep, ...] = Field(min_length=2)
     action: Literal[Action.DENY, Action.REQUIRE_APPROVAL] = Action.DENY
 
 
@@ -129,7 +160,21 @@ class Policy(BaseModel):
     version: Literal[1]
     data_flow: DataFlowRule = Field(default_factory=DataFlowRule)
     detection: DetectionRule = Field(default_factory=DetectionRule)
+    chains: tuple[ChainRule, ...] = ()
     tools: dict[str, ToolRule]
+
+    @model_validator(mode="after")
+    def _chains_must_be_possible(self) -> Self:
+        names = [chain.name for chain in self.chains]
+        if len(set(names)) != len(names):
+            raise ValueError("two chains have the same name")
+        for chain in self.chains:
+            for step in chain.steps:
+                # A misspelled tool would silently switch the chain off.
+                if unknown := step.tools - set(self.tools):
+                    listed = ", ".join(sorted(unknown))
+                    raise ValueError(f"chain {chain.name} names unknown tools: {listed}")
+        return self
 
 
 class _StrictLoader(yaml.SafeLoader):

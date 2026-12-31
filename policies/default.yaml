@@ -13,6 +13,16 @@ version: 1
 data_flow:
   action: deny
 
+# Restrict a call once other calls have run before it, in this order. A step names
+# tools or a label. For example, to ask a person before a refund that follows a
+# customer lookup:
+# chains:
+#   - name: refund-after-lookup
+#     steps:
+#       - tools: [read_customer]
+#       - tools: [issue_refund]
+#     action: require_approval   # or deny, the default
+
 # What to do when sensitive data is recognised. This is a best effort: it finds
 # known formats, not names or addresses. These are the defaults.
 # in_arguments: allow | deny | require_approval

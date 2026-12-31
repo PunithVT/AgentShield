@@ -135,6 +135,23 @@ depend on detecting the injection.
 - Without `--api-url`, `require_approval` simply blocks the call.
 - An approver can still be fooled by a request that looks reasonable.
 
+## Tool call chains
+
+Some calls are only dangerous in a certain order. A chain restricts the last step once the earlier
+ones have run, however many other calls come in between:
+
+```yaml
+chains:
+  - name: change-after-download
+    steps:
+      - label: untrusted
+      - tools: [read_settings, read_users]
+      - tools: [change_settings]
+    action: require_approval   # or deny, the default
+```
+
+Each call counts as one step at most. A chain that names a tool missing from the policy is an error.
+
 ## Secrets and personal data
 
 Bufferstop also looks for known formats in tool calls and results:
@@ -246,7 +263,7 @@ Planned: Docker files. The API runs from a source checkout only.
 - [x] **1b. Approvals:** FastAPI service, PostgreSQL audit storage and a web page
 - [x] **2. Data protection:** secret and PII detection
 - [x] **3a. Injection detection:** rules for tool results and descriptions
-- [x] **3b. Kill switch and tool lock**
+- [x] **3b. Kill switch, tool lock and tool call chains**
 - [ ] **3c. Injection classifier:** a small model for what the rules miss
 - [ ] **4. Evaluation:** attack dataset with published results, including misses
 - [x] **5a. Streamable HTTP:** for tool servers and agents
