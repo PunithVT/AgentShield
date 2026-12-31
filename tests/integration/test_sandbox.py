@@ -17,9 +17,18 @@ from mcp import Client, StdioServerParameters
 from bufferstop.sandbox import Sandbox
 from bufferstop.tokens import ConfigError
 
-# Everything Python needs, wherever it is installed.
-PYTHON = sorted({sys.prefix, sys.base_prefix, str(Path(sys.executable).resolve().parents[1])})
-PYTHON = [path for path in PYTHON if not path.startswith("/usr")]
+
+def python_folders() -> list[str]:
+    """Everything Python needs. Its program can be a link to a link, as uv makes them."""
+    program = Path(sys.executable)
+    folders = {sys.prefix, sys.base_prefix, str(program.parents[1])}
+    while program.is_symlink():
+        program = program.parent / program.readlink()
+        folders.add(os.path.abspath(program.parents[1]))
+    return sorted(folder for folder in folders if not folder.startswith("/usr"))
+
+
+PYTHON = python_folders()
 
 PROBE = """
 import json, os, socket, sys

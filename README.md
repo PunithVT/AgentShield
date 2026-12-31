@@ -85,6 +85,7 @@ uv run bufferstop --policy policy.yaml --sandbox --allow-read ~/notes --allow-wr
 
 - System programs and libraries in `/usr` stay readable. If the server is installed in your home
   folder, for example in a virtual environment, share that folder with `--allow-read` too.
+  If `uv` installed Python, also share `~/.local/share/uv`.
 - `--allow-network` turns the network on, including services on this machine.
 - `--allow-write` must not include the policy, the tool lock, the stop file or the audit log. A
   folder inside a writable one cannot be shared separately. The server can leave links in a
