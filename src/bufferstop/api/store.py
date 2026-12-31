@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy import Engine, func, select, update
 from sqlalchemy.orm import Session
 
-from bufferstop.api.database import ApprovalRow, EventRow
+from bufferstop.api.database import ApprovalRow, EventRow, StopRow
 from bufferstop.api.schemas import (
     Approval,
     ApprovalState,
@@ -15,6 +15,7 @@ from bufferstop.api.schemas import (
     EventPage,
     NewApproval,
     NewEvent,
+    StopState,
 )
 from bufferstop.approval import ApprovalStatus
 from bufferstop.models import Action
@@ -70,6 +71,22 @@ class Store:
         more = len(items) > limit
         items = items[:limit]
         return EventPage(items=items, next_before=items[-1].id if more else None)
+
+    def get_stop(self) -> StopState:
+        """Raises if the row is missing, so that the gateway blocks calls."""
+        with Session(self._engine) as db:
+            return StopState.model_validate(db.get_one(StopRow, 1))
+
+    def set_stop(self, stopped: bool) -> StopState:
+        with Session(self._engine) as db, db.begin():
+            # Pressing stop twice keeps the time of the first press.
+            db.execute(
+                update(StopRow)
+                .where(StopRow.id == 1, StopRow.stopped != stopped)
+                .values(stopped=stopped, changed_at=self._clock())
+                .execution_options(synchronize_session=False)
+            )
+            return StopState.model_validate(db.get_one(StopRow, 1))
 
     def add_approval(self, new: NewApproval) -> ApprovalState:
         with Session(self._engine) as db, db.begin():

@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 
-import type { Approval, AuditEvent } from "../api";
+import type { Approval, AuditEvent, StopState } from "../api";
 
 export const TOKEN = "operator-token";
 
@@ -45,6 +45,7 @@ export interface Call {
 export class FakeServer {
   approvals: Approval[] = [];
   events: AuditEvent[] = [];
+  stop: StopState = { stopped: false, changed_at: null };
   calls: Call[] = [];
   offline = false;
   token = TOKEN;
@@ -71,8 +72,15 @@ export class FakeServer {
     return this.answer(call);
   }
 
-  private answer({ url, body }: Call): Response {
+  private answer({ url, body, method }: Call): Response {
     if (url.pathname === "/api/session") return new Response(null, { status: 204 });
+    if (url.pathname === "/api/stop") {
+      if (method === "PUT") {
+        const { stopped } = body as { stopped: boolean };
+        this.stop = { stopped, changed_at: new Date(Date.now()).toISOString() };
+      }
+      return json(200, this.stop);
+    }
     const limit = Number(url.searchParams.get("limit") ?? 50);
 
     if (url.pathname === "/api/approvals") {

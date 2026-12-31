@@ -34,6 +34,14 @@ export function ClockIcon() {
   );
 }
 
+export function StopIcon() {
+  return (
+    <Icon>
+      <path d="M5.4 2h5.2L14 5.4v5.2L10.6 14H5.4L2 10.6V5.4ZM5.5 8h5" />
+    </Icon>
+  );
+}
+
 export function WarningIcon() {
   return (
     <Icon>

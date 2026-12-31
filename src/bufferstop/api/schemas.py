@@ -82,5 +82,16 @@ class ApprovalList(BaseModel):
     items: list[Approval]
 
 
+class NewStop(BaseModel):
+    stopped: bool = Field(strict=True)
+
+
+class StopState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    stopped: bool
+    changed_at: datetime | None
+
+
 class NewDecision(BaseModel):
     decision: Literal["approve", "deny"]

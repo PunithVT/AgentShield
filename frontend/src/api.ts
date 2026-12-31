@@ -34,6 +34,12 @@ export interface EventPage {
   next_before: number | null;
 }
 
+/** Whether a person has stopped every tool call. */
+export interface StopState {
+  stopped: boolean;
+  changed_at: string | null;
+}
+
 export interface EventQuery {
   action?: Action | undefined;
   tool?: string | undefined;
@@ -41,7 +47,7 @@ export interface EventQuery {
   limit: number;
 }
 
-interface PostInit {
+interface JsonInit {
   method: string;
   headers: Record<string, string>;
   body: string;
@@ -115,13 +121,26 @@ export class Api {
     return body as Approval;
   }
 
+  async stopState(signal?: AbortSignal): Promise<StopState> {
+    return stopStateOf(await this.json("/api/stop", signal));
+  }
+
+  async setStop(stopped: boolean): Promise<StopState> {
+    const init = {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ stopped }),
+    };
+    return stopStateOf(await this.json("/api/stop", undefined, init));
+  }
+
   async events(query: EventQuery, signal?: AbortSignal): Promise<EventPage> {
     const page = await this.json("/api/events" + search({ ...query }), signal);
     itemsOf(page);
     return page as EventPage;
   }
 
-  private async json(path: string, signal?: AbortSignal, init?: PostInit): Promise<unknown> {
+  private async json(path: string, signal?: AbortSignal, init?: JsonInit): Promise<unknown> {
     const response = await this.send(path, signal, init);
     try {
       return await response.json();
@@ -130,7 +149,7 @@ export class Api {
     }
   }
 
-  private async send(path: string, signal?: AbortSignal, init?: PostInit): Promise<Response> {
+  private async send(path: string, signal?: AbortSignal, init?: JsonInit): Promise<Response> {
     const timeout = AbortSignal.timeout(TIMEOUT_MS);
     let response: Response;
     try {
@@ -150,6 +169,18 @@ export class Api {
     noteServerTime(response.headers.get("Date"));
     return response;
   }
+}
+
+function stopStateOf(body: unknown): StopState {
+  if (
+    typeof body === "object" &&
+    body !== null &&
+    "stopped" in body &&
+    typeof body.stopped === "boolean"
+  ) {
+    return body as StopState;
+  }
+  throw new UnreachableError();
 }
 
 function itemsOf(page: unknown): unknown[] {

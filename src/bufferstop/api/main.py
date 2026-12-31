@@ -31,7 +31,7 @@ def main(argv: list[str] | None = None) -> int:
         app = create_app(Settings.from_env(os.environ))
         if not has_tables(app.state.engine):
             raise ConfigError(
-                'the database has no tables; run "uv run alembic upgrade head" '
+                'the database is empty or out of date; run "uv run alembic upgrade head" '
                 "in a source checkout of Bufferstop"
             )
     except ConfigError as exc:

@@ -19,6 +19,7 @@ class PolicyEngine:
     def __init__(self, policy: Policy) -> None:
         self._policy = policy
         self._seen: set[Label] = set()
+        self._blocked: dict[str, Decision] = {}
 
     @property
     def seen(self) -> frozenset[Label]:
@@ -26,7 +27,16 @@ class PolicyEngine:
 
     def is_visible(self, tool: str) -> bool:
         rule = self._policy.tools.get(tool)
-        return rule is not None and rule.action is not Action.DENY
+        return rule is not None and rule.action is not Action.DENY and tool not in self._blocked
+
+    def block(self, tool: str, reason: str) -> Decision:
+        """Deny a tool for the rest of the session, because its definition cannot be trusted."""
+        decision = Decision(action=Action.DENY, rule="tool_changed", reason=reason)
+        self._blocked[tool] = decision
+        return decision
+
+    def blocked(self, tool: str) -> Decision | None:
+        return self._blocked.get(tool)
 
     def evaluate(self, call: ToolCall) -> Decision:
         rule = self._policy.tools.get(call.name)
@@ -38,6 +48,9 @@ class PolicyEngine:
             return Decision(
                 action=Action.DENY, rule="tool_denied", reason="Tool is denied by the policy."
             )
+
+        if call.name in self._blocked:
+            return self._blocked[call.name]
 
         for name, constraint in rule.arguments.items():
             if not _matches(constraint.pattern, call.arguments.get(name)):

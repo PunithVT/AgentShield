@@ -6,8 +6,8 @@ Bufferstop assumes the model can be tricked. It enforces permissions outside
 the model, inspects data going in and out, and logs every decision.
 
 > **Status:** early development, not ready for production. The MCP proxy, YAML policy,
-> data-flow rule, human approvals, audit log, and checks for secrets, personal data and prompt
-> injection work today. See the [roadmap](#roadmap).
+> data-flow rule, human approvals, kill switch, tool lock, audit log, and checks for secrets,
+> personal data and prompt injection work today. See the [roadmap](#roadmap).
 
 ## Try it
 
@@ -55,6 +55,34 @@ down, it is blocked. Set your agent's own tool timeout higher than this.
 The gateway token cannot approve anything. Never give the operator token, the `.env` file or
 the database to an agent. An agent that runs as your user and can read your files could take them.
 Arguments are erased once a request is decided, expires or is withdrawn.
+
+## Stop everything
+
+Two ways to block every tool call at once, on every gateway that uses them:
+
+- **Page:** press **Stop all tools**. It works for gateways started with `--api-url`, and stays on
+  until someone presses **Allow tool calls again**.
+- **File:** start the gateway with `--stop-file /path/to/STOP`. Create the file to stop, delete it
+  to continue. This works without the API.
+
+The gateway checks before each call. Calls that are already running are not interrupted. If it
+cannot tell whether it should stop, it blocks the call. Keep the file where the agent cannot
+delete it.
+
+## Notice changed tools
+
+A tool server can show harmless tools at first and change their descriptions later. If a tool
+changes during a session, Bufferstop hides and blocks it until the gateway restarts.
+
+To also catch changes between sessions, save the tools in a file and review it:
+
+```bash
+uv run bufferstop --policy policy.yaml --tools-lock tools.lock.json --update-lock -- your-server-command
+```
+
+Then start the gateway with `--tools-lock tools.lock.json`. New or changed tools are blocked until
+you update the file. Keep it in version control, so each change shows up as a diff. The lock covers
+what the agent is told about a tool, not the server's code.
 
 ## The data-flow rule
 
@@ -151,10 +179,11 @@ bufferstop/
 │   ├── main.py            # Command line
 │   ├── models.py          # Shared types: Action, Label, ToolCall, Decision
 │   ├── policy/            # YAML format and decision engine
-│   ├── proxy/             # MCP proxy
+│   ├── proxy/             # MCP proxy and tool lock
 │   ├── detectors/         # Secrets, personal data and prompt injection
 │   ├── audit/             # Audit log, to a file or the API
 │   ├── approval.py        # Waits for a person's decision
+│   ├── stop.py            # Kill switch
 │   └── api/               # FastAPI service and database
 ├── frontend/              # React page for approvals and activity
 ├── migrations/            # Alembic database migrations
@@ -174,9 +203,12 @@ Planned: Docker files. The API runs from a source checkout only.
 - [x] **1b. Approvals:** FastAPI service, PostgreSQL audit storage and a web page
 - [x] **2. Data protection:** secret and PII detection
 - [x] **3a. Injection detection:** rules for tool results and descriptions
-- [ ] **3b. Injection classifier:** a small model for what the rules miss
+- [x] **3b. Kill switch and tool lock**
+- [ ] **3c. Injection classifier:** a small model for what the rules miss
 - [ ] **4. Evaluation:** attack dataset with published results, including misses
-- [ ] **5. Demos:** the five scenarios below, with a video
+- [ ] **5. More connections:** Streamable HTTP servers, then WebSocket
+- [ ] **6. Containment:** a process sandbox, and a single file to install
+- [ ] **7. Demos:** the five scenarios below, with a video
 
 ## Demo scenarios
 

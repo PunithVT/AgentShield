@@ -78,6 +78,9 @@ ROUTES = [
     ("GET", "/api/approvals", OPERATOR),
     ("POST", f"/api/approvals/{UNKNOWN}/decision", OPERATOR),
     ("GET", "/api/events", OPERATOR),
+    ("GET", "/api/gateway/stop", GATEWAY),
+    ("GET", "/api/stop", OPERATOR),
+    ("PUT", "/api/stop", OPERATOR),
 ]
 
 
@@ -392,3 +395,21 @@ def test_bad_database_urls_are_refused_without_repeating_them(url: str) -> None:
     with pytest.raises(ConfigError) as caught:
         connect(url)
     assert "hunter2" not in str(caught.value)
+
+
+def test_stop_state(api: TestClient, clock: Clock, engine: Engine) -> None:
+    assert api.get("/api/gateway/stop", headers=AS_GATEWAY).json() == {
+        "stopped": False,
+        "changed_at": None,
+    }
+    pressed = clock.now
+    for _ in range(2):  # The second press keeps the time of the first.
+        state = api.put("/api/stop", json={"stopped": True}, headers=AS_OPERATOR).json()
+        assert state["stopped"] and datetime.fromisoformat(state["changed_at"]) == pressed
+        clock.advance(60)
+    assert api.get("/api/gateway/stop", headers=AS_GATEWAY).json() == state
+    for body in ({}, {"stopped": "no"}, {"stopped": 0}):
+        assert api.put("/api/stop", json=body, headers=AS_OPERATOR).status_code == 422
+    with engine.begin() as connection:
+        connection.execute(text("DELETE FROM stop"))
+    assert api.get("/api/gateway/stop", headers=AS_GATEWAY).status_code == 500

@@ -287,7 +287,46 @@ label {
   color: var(--ink);
 }
 
-.sign-out {
+.stop {
+  margin-left: auto;
+}
+
+.stop:not([aria-disabled="true"]) {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.stop-banner {
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 0 1.25rem;
+}
+
+.stop-banner > * {
+  margin-top: 0.75rem;
+}
+
+.stopped {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--bad);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.stopped .icon {
+  color: var(--bad);
+}
+
+.stopped p {
+  flex: 1 1 14rem;
+  max-width: 75ch;
+}
+
+.stopped button {
   margin-left: auto;
 }
 
@@ -644,9 +683,23 @@ pre.expanded {
     width: 100%;
   }
 
+  .top {
+    gap: 0 0.5rem;
+  }
+
   .top > .product,
+  .top > .stop,
   .sign-out {
     margin-top: 0.5rem;
+  }
+
+  .stop-banner {
+    padding: 0 1rem;
+  }
+
+  .stopped button {
+    flex: 1 1 100%;
+    min-height: 2.75rem;
   }
 
   .page {

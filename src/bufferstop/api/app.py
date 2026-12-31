@@ -27,6 +27,8 @@ from bufferstop.api.schemas import (
     NewApproval,
     NewDecision,
     NewEvent,
+    NewStop,
+    StopState,
 )
 from bufferstop.api.settings import Settings
 from bufferstop.api.store import (
@@ -112,6 +114,10 @@ def _gateway_routes(store: Store, token: str) -> APIRouter:
             raise HTTPException(404, "Unknown approval") from None
         return ApprovalState.model_validate(found)
 
+    @router.get("/stop")
+    def get_stop() -> StopState:
+        return store.get_stop()
+
     return router
 
 
@@ -121,6 +127,14 @@ def _operator_routes(store: Store, token: str) -> APIRouter:
     @router.get("/session", status_code=204)
     def check_session() -> None:
         """Lets the page find out whether its token works."""
+
+    @router.get("/stop")
+    def get_stop() -> StopState:
+        return store.get_stop()
+
+    @router.put("/stop")
+    def set_stop(body: NewStop) -> StopState:
+        return store.set_stop(body.stopped)
 
     @router.get("/approvals")
     def list_approvals(

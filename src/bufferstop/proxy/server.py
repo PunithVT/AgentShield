@@ -6,6 +6,7 @@ used to get around the policy.
 
 import asyncio
 import logging
+from collections.abc import Sequence
 from typing import Any
 
 import anyio
@@ -14,11 +15,13 @@ from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
 from mcp.types import (
     INTERNAL_ERROR,
+    INVALID_PARAMS,
     CallToolRequestParams,
     CallToolResult,
     ListToolsResult,
     PaginatedRequestParams,
     TextContent,
+    Tool,
 )
 
 from bufferstop.approval import ApprovalError, ApprovalStatus, Approver
@@ -26,6 +29,8 @@ from bufferstop.audit import AuditLog
 from bufferstop.models import Action, Decision, ToolCall
 from bufferstop.policy import PolicyEngine
 from bufferstop.proxy.results import check_description, check_result
+from bufferstop.proxy.tool_lock import ToolLock, list_all
+from bufferstop.stop import StopSwitch
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +45,20 @@ _ANSWERS = {
         action=Action.DENY, rule="approval_expired", reason="Nobody approved the call in time."
     ),
 }
+_STOPPED = Decision(
+    action=Action.DENY, rule="stopped", reason="A person has stopped all tool calls."
+)
+_CHECK_FAILED = Decision(
+    action=Action.DENY,
+    rule="check_failed",
+    reason="The security check failed, so the call was denied.",
+)
+_CHECK_CANCELLED = Decision(
+    action=Action.DENY,
+    rule="check_cancelled",
+    reason="The agent cancelled the call before it was checked, so it did not run.",
+)
+_LIST_TIMEOUT = 30
 _CANCELLED = Decision(
     action=Action.DENY,
     rule="approval_cancelled",
@@ -48,46 +67,100 @@ _CANCELLED = Decision(
 
 
 def create_proxy(
-    upstream: Client, engine: PolicyEngine, audit: AuditLog, approver: Approver | None = None
+    upstream: Client,
+    engine: PolicyEngine,
+    audit: AuditLog,
+    approver: Approver | None = None,
+    *,
+    lock: ToolLock | None = None,
+    switches: Sequence[StopSwitch] = (),
 ) -> Server[Any]:
     """Create a proxy for one agent session. `upstream` must already be connected.
 
-    Without an approver, calls that need approval are blocked.
+    Without an approver, calls that need approval are blocked. Without a lock from a
+    file, a tool is only compared with its first appearance in the session.
     """
-
+    tool_lock = lock or ToolLock()
     flagged: set[str] = set()  # Tools whose description was already logged.
+
+    async def review(tools: list[Tool]) -> list[Tool]:
+        """Check the tools before the agent sees them, and return the ones it may see."""
+        for tool in tools:
+            if not engine.is_visible(tool.name):
+                continue
+            seen = engine.seen
+            problem = tool_lock.check(tool)
+            if problem is not None:
+                decision: Decision | None = engine.block(tool.name, problem)
+            else:
+                decision = check_description(tool, engine)
+                if tool.name in flagged:
+                    continue
+            if decision is not None:
+                with anyio.CancelScope(shield=True):
+                    await audit.write(ToolCall(name=tool.name, arguments={}), decision, seen)
+                flagged.add(tool.name)
+        return [tool for tool in tools if engine.is_visible(tool.name)]
+
+    async def fetch_and_review() -> list[Tool]:
+        with anyio.fail_after(_LIST_TIMEOUT):
+            tools = await list_all(upstream)
+        return await review(tools)
+
+    async def ensure_checked(call: ToolCall) -> str | None:
+        """An agent can call a tool without listing it first. Return a reason to refuse."""
+        if (
+            not tool_lock.strict
+            or tool_lock.has_checked(call.name)
+            or not engine.is_visible(call.name)
+        ):
+            return None
+        if await _is_stopped(switches):
+            await _log_denial(call, _STOPPED)
+            return _STOPPED.reason
+        try:
+            await fetch_and_review()
+        except asyncio.CancelledError:
+            await _log_denial(call, _CHECK_CANCELLED)
+            raise
+        if not tool_lock.has_checked(call.name):
+            engine.block(call.name, "The tool server does not list this tool.")
+        return None
+
+    async def _log_denial(call: ToolCall, decision: Decision) -> None:
+        with anyio.CancelScope(shield=True):
+            try:
+                await audit.write(call, decision, engine.seen)
+            except Exception as exc:
+                _log_failure("Could not log a denied call", exc)
 
     async def list_tools(
         _: ServerRequestContext[Any], params: PaginatedRequestParams | None
     ) -> ListToolsResult:
+        # All pages are returned at once. A cursor is text chosen by the agent, so passing
+        # it on would let the agent send data to the server around the policy.
+        if params is not None and params.cursor is not None:
+            raise MCPError(INVALID_PARAMS, "Unknown cursor.")
         try:
-            result = await upstream.list_tools(cursor=params.cursor if params else None)
+            tools = await fetch_and_review()
         except Exception as exc:
-            _log_failure("Could not list the tools", exc)
-            raise MCPError(INTERNAL_ERROR, "The tool server failed to list its tools.") from None
-        visible = [tool for tool in result.tools if engine.is_visible(tool.name)]
-        try:
-            for tool in visible:
-                seen = engine.seen
-                decision = check_description(tool, engine)
-                if decision is not None and tool.name not in flagged:
-                    with anyio.CancelScope(shield=True):
-                        await audit.write(ToolCall(name=tool.name, arguments={}), decision, seen)
-                    flagged.add(tool.name)
-        except Exception as exc:
-            _log_failure("Could not check the tool descriptions", exc)
-            raise MCPError(INTERNAL_ERROR, "The tools could not be checked.") from None
-        return result.model_copy(update={"tools": visible})
+            _log_failure("Could not list and check the tools", exc)
+            raise MCPError(INTERNAL_ERROR, "The tools could not be listed and checked.") from None
+        # A new result, because the server's other fields were not checked.
+        return ListToolsResult(tools=tools)
 
     async def call_tool(
         _: ServerRequestContext[Any], params: CallToolRequestParams
     ) -> CallToolResult:
+        call = ToolCall(name=params.name, arguments=params.arguments or {})
         try:
-            call = ToolCall(name=params.name, arguments=params.arguments or {})
-            refusal = await _authorize(call, engine, audit, approver)
+            refusal = await ensure_checked(call)
+            if refusal is None:
+                refusal = await _authorize(call, engine, audit, approver, switches)
         except Exception as exc:
             _log_failure("Security check failed; denying the call", exc)
-            return _blocked("The security check failed, so the call was denied.")
+            await _log_denial(call, _CHECK_FAILED)
+            return _blocked(_CHECK_FAILED.reason)
         if refusal is not None:
             return _blocked(refusal)
 
@@ -114,10 +187,14 @@ def create_proxy(
 
 
 async def _authorize(
-    call: ToolCall, engine: PolicyEngine, audit: AuditLog, approver: Approver | None
+    call: ToolCall,
+    engine: PolicyEngine,
+    audit: AuditLog,
+    approver: Approver | None,
+    switches: Sequence[StopSwitch],
 ) -> str | None:
     """Return None if the call may run, or the reason it may not."""
-    decision = await _settle(call, engine, audit, None)
+    decision = await _settle(call, engine, audit, switches, None)
     if decision.action is Action.REQUIRE_APPROVAL:
         if approver is None:
             return f"Approval required: {decision.reason}"
@@ -127,11 +204,11 @@ async def _authorize(
             answer = Decision(action=Action.DENY, rule="approval_failed", reason=str(exc))
         except asyncio.CancelledError:
             try:
-                await _settle(call, engine, audit, (decision, _CANCELLED))
+                await _settle(call, engine, audit, switches, (decision, _CANCELLED))
             except Exception as exc:
                 _log_failure("Could not log a cancelled approval", exc)
             raise
-        decision = await _settle(call, engine, audit, (decision, answer))
+        decision = await _settle(call, engine, audit, switches, (decision, answer))
     return None if decision.action is Action.ALLOW else decision.reason
 
 
@@ -139,24 +216,40 @@ async def _settle(
     call: ToolCall,
     engine: PolicyEngine,
     audit: AuditLog,
+    switches: Sequence[StopSwitch],
     approval: tuple[Decision, Decision] | None,
 ) -> Decision:
     """Decide with the session as it is now, and log the decision.
 
-    An allowed call's labels are recorded before the first await. Otherwise a parallel
+    An allowed call's labels are recorded with no await after the decision. Otherwise a parallel
     call could be judged while the log is being written, without knowing about this one.
     If logging then fails, the labels stay: that can only make the session stricter.
     """
-    seen = engine.seen
-    decision = engine.evaluate(call)
-    if approval is not None:
-        decision = _apply_answer(*approval, decision)
-    if decision.action is Action.ALLOW:
-        engine.record(call)
     # Shielded, or an agent could cancel its request to keep a denied call out of the log.
     with anyio.CancelScope(shield=True):
+        stopped = await _is_stopped(switches)
+        seen = engine.seen
+        decision = _STOPPED if stopped else engine.evaluate(call)
+        if approval is not None:
+            decision = _apply_answer(*approval, decision)
+        if decision.action is Action.ALLOW:
+            engine.record(call)
         await audit.write(call, decision, seen)
+        if decision.action is Action.ALLOW:
+            # Writing the log takes time. A stop or a changed tool must still count.
+            stopped = await _is_stopped(switches)
+            late = _STOPPED if stopped else engine.blocked(call.name)
+            if late is not None:
+                await audit.write(call, late, engine.seen)
+                return late
     return decision
+
+
+async def _is_stopped(switches: Sequence[StopSwitch]) -> bool:
+    for switch in switches:
+        if await switch.is_stopped():
+            return True
+    return False
 
 
 def _apply_answer(asked: Decision, answer: Decision, current: Decision) -> Decision:

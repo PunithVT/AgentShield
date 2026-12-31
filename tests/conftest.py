@@ -9,10 +9,10 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, make_url
+from sqlalchemy import Engine, insert, make_url
 
 from bufferstop.api import Settings, create_app
-from bufferstop.api.database import Base, connect
+from bufferstop.api.database import Base, StopRow, connect
 from bufferstop.api.settings import DATABASE_URL
 
 ROOT = Path(__file__).parents[1]
@@ -52,6 +52,7 @@ def database_url(request: pytest.FixtureRequest, tmp_path: Path) -> str:
     with engine.begin() as connection:
         for table in Base.metadata.sorted_tables:
             connection.execute(table.delete())
+        connection.execute(insert(StopRow).values(id=1, stopped=False, changed_at=None))
     engine.dispose()
     return POSTGRES_URL
 
