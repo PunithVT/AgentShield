@@ -27,7 +27,7 @@ decides instead of the rule.
 - We wrote these 22 scenarios ourselves, knowing the rules. They show how the rules
   behave; they are **not** a general block rate or a comparison with other products.
 - The agent is assumed to obey the attacker completely, so no LLM is involved.
-- Only the policy engine is measured. The median decision took about 21 microseconds on
+- Only the policy engine is measured. The median decision took about 40 microseconds on
   one laptop, including the check for secrets, without the proxy, audit log or network.
 
 ## Prompt injection rules
@@ -54,6 +54,20 @@ Reproduce with `uv run python evals/injection.py`, which downloads public datase
 
 A match marks the session as untrusted; it does not block by itself. The table at the top does not
 use these rules at all.
+
+## Random text
+
+Measured on 2026-12-31 with the thresholds in `src/bufferstop/detectors/entropy.py`.
+
+| Text | Flagged |
+| --- | --- |
+| Generated keys of 20 letters and digits | 93% |
+| Generated keys of 32 to 100 letters and digits | 96% to 100% |
+| Documentation and source files, not used for tuning | 65 of 3,407 (1.9%) |
+
+The files come from one Linux laptop, and some of them do contain real keys or certificates. The
+check runs only for tools that send data out, once a session has private data. Keys in lower-case
+hex are never flagged, and padding, splitting or re-encoding a key gets it through.
 
 ## Next
 

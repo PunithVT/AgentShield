@@ -33,6 +33,11 @@ detection:
   injection:
     in_results: mark_untrusted
     in_tool_descriptions: mark_untrusted
+  # Text that looks random, like a key in an unknown format. Only checked for
+  # external tools once the session has private data.
+  # in_arguments: allow | deny | require_approval
+  random_text:
+    in_arguments: require_approval
 
 tools:
   read_document:

@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from bufferstop.detectors import Category, find_in_value
+from bufferstop.detectors.entropy import has_random_text
 from bufferstop.detectors.scan import SECRET_KINDS
 from bufferstop.models import Action, Decision, Label, ToolCall
 from bufferstop.policy.schema import InjectionRule, Policy, ResultAction, ToolRule
@@ -61,23 +62,33 @@ class PolicyEngine:
                     reason=f"Argument '{name}' is missing or not allowed by the policy.",
                 )
 
-        sensitive = self._check_sensitive_arguments(rule, call)
-        if sensitive is not None and sensitive.action is Action.DENY:
-            return sensitive
+        findings = [
+            finding
+            for finding in (
+                self._check_sensitive_arguments(rule, call),
+                self._check_random_text(rule, call),
+            )
+            if finding is not None
+        ]
+        for finding in findings:
+            if finding.action is Action.DENY:
+                return finding
 
         if self._completes_exfiltration_path(rule.labels):
+            reason = (
+                "This session has handled untrusted content and private data, "
+                "so sending data externally is restricted."
+            )
             return Decision(
                 action=self._policy.data_flow.action,
                 rule="data_flow",
-                reason=(
-                    "This session has handled untrusted content and private data, "
-                    "so sending data externally is restricted."
-                    + (f" {sensitive.reason}" if sensitive is not None else "")
-                ),
+                reason=" ".join([reason, *(finding.reason for finding in findings)]),
             )
 
-        if sensitive is not None:
-            return sensitive
+        if findings:
+            # The person who decides must see every reason.
+            reason = " ".join(finding.reason for finding in findings)
+            return findings[0].model_copy(update={"reason": reason})
 
         if rule.action is Action.REQUIRE_APPROVAL:
             return Decision(
@@ -146,13 +157,35 @@ class PolicyEngine:
                 )
         return None
 
+    def _check_random_text(self, rule: ToolRule, call: ToolCall) -> Decision | None:
+        action = self._policy.detection.random_text.in_arguments
+        if (
+            action is Action.ALLOW
+            or Label.EXTERNAL not in rule.labels
+            or not self._has_private_data(rule.labels)
+            or Category.SECRETS in rule.accepts
+            or not has_random_text(call.arguments)
+        ):
+            return None
+        return Decision(
+            action=action,
+            rule="random_text_in_arguments",
+            reason=(
+                "This session has handled private data, and the arguments contain text that "
+                "looks random, like a key or encoded data."
+            ),
+        )
+
+    def _has_private_data(self, labels: frozenset[Label]) -> bool:
+        # A tool's own private data can leave in the same call.
+        return Label.PRIVATE in self._seen or Label.PRIVATE in labels
+
     def _completes_exfiltration_path(self, labels: frozenset[Label]) -> bool:
-        # A tool's own private data can leave in the same call. Its own untrusted
-        # output cannot influence the call that produced it.
+        # A tool's own untrusted output cannot influence the call that produced it.
         return (
             Label.EXTERNAL in labels
             and Label.UNTRUSTED in self._seen
-            and (Label.PRIVATE in self._seen or Label.PRIVATE in labels)
+            and self._has_private_data(labels)
         )
 
 

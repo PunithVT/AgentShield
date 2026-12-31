@@ -102,12 +102,25 @@ class InjectionRule(BaseModel):
     )
 
 
+class RandomTextRule(BaseModel):
+    """What to do when text that looks like a key is about to leave.
+
+    Only checked for external tools once the session has private data, because harmless
+    identifiers also look random.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    in_arguments: Action = Action.REQUIRE_APPROVAL
+
+
 class DetectionRule(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     secrets: SecretsRule = Field(default_factory=SecretsRule)
     personal_data: PersonalDataRule = Field(default_factory=PersonalDataRule)
     injection: InjectionRule = Field(default_factory=InjectionRule)
+    random_text: RandomTextRule = Field(default_factory=RandomTextRule)
 
 
 class Policy(BaseModel):

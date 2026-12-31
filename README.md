@@ -127,6 +127,10 @@ Bufferstop also looks for known formats in tool calls and results:
 You can change each action in the policy, and list a tool that is meant to receive such data
 under `accepts`. The log names what was found, never the value.
 
+Keys in unknown formats are found by how random they look. Harmless identifiers look random too,
+so this is only checked when a tool can send data out and the session has private data. A person
+is then asked; without `--api-url` the call is blocked. Change it with `detection.random_text`.
+
 **This is a best effort.** Names, addresses, encoded or split values, images and files are not
 checked, and some harmless text will match. The data-flow rule does not depend on it.
 
