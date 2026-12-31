@@ -1,0 +1,31 @@
+# Policy for the demo tool server. Tools that are not listed are denied.
+#
+# action:    allow | deny | require_approval
+# labels:    untrusted = returns content an attacker may have written
+#            private   = returns sensitive data
+#            external  = can send data out
+# arguments: regular expressions that must match the whole value
+version: 1
+
+# Used when a session that has seen untrusted content and private data
+# tries to use an external tool.
+data_flow:
+  action: deny
+
+tools:
+  read_document:
+    action: allow
+    labels: [untrusted]
+  read_customer:
+    action: allow
+    labels: [private]
+    arguments:
+      customer_id:
+        pattern: "C-[0-9]{4}"
+  send_email:
+    action: allow
+    labels: [external]
+  issue_refund:
+    action: require_approval
+  delete_customer:
+    action: deny

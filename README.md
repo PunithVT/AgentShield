@@ -5,9 +5,43 @@ A security gateway that sits between AI agents and their tools.
 AgentShield assumes the model can be tricked. It enforces permissions outside
 the model, inspects data going in and out, and logs every decision.
 
-> **Status:** design stage. The structure below is the plan; the code is not written yet.
+> **Status:** early development, not ready for production. The MCP proxy, YAML policy,
+> data-flow rule and audit file work today. Everything else is on the [roadmap](#roadmap).
 
-## Architecture
+## Try it
+
+```bash
+uv sync
+uv run python examples/poisoned_document.py
+```
+
+The demo runs the same scripted attack twice. A poisoned document tells the agent to
+email out a customer record. Without AgentShield the email is sent; with it, the call
+is blocked. No LLM or API key is needed, and all data is fake.
+
+To protect your own MCP server, write a policy like [policies/default.yaml](policies/default.yaml) and run:
+
+```bash
+uv run agentshield --policy policy.yaml -- your-server-command
+```
+
+The tool server does not inherit your environment variables. Pass the ones it needs
+with `--env NAME`.
+
+## The data-flow rule
+
+Each tool is labelled `untrusted`, `private` or `external`. Once a session has touched
+untrusted content and private data, tools that send data out are blocked. This does not
+depend on detecting the injection.
+
+**Limits**
+
+- It relies on correct labels, and on the agent having no other route to its tools or the network.
+- It is deliberately strict: some legitimate workflows will be blocked.
+- It does not stop private data being sent out before any untrusted content is seen.
+- `require_approval` blocks the call for now, because there is no approval channel yet.
+
+## Planned architecture
 
 ```mermaid
 flowchart LR
@@ -27,13 +61,15 @@ flowchart LR
 | 3. Tool result | Injection hidden in documents and web pages, leaked data |
 | 4. Final output | PII and secrets reaching the user |
 
-Checkpoints 2 and 3 run in the MCP proxy, so the agent cannot skip them.
-Checkpoints 1 and 4 are HTTP endpoints that the agent application calls.
+Today only the tool-call checkpoint exists. Checkpoints 2 and 3 run in the MCP proxy, so the agent cannot skip them.
+Checkpoints 1 and 4 will be HTTP endpoints that the agent application calls.
 
-Each check returns one decision: `allow`, `deny`, `redact` or `require_approval`.
+Each check returns one decision: `allow`, `deny` or `require_approval`, with `redact` planned.
 If a check fails with an error, the request is denied.
 
 ## Tech stack
+
+In use now: Python, the MCP SDK, Pydantic and the test tools. The rest is planned.
 
 | Area | Choice | Why |
 | --- | --- | --- |
@@ -41,6 +77,7 @@ If a check fails with an error, the request is denied.
 | Tool proxy | Official MCP Python SDK | Works with any MCP-compatible agent |
 | HTTP API | FastAPI | Input/output checks, approvals and audit queries |
 | Policy | YAML validated by Pydantic | Readable, reviewable and strict about mistakes |
+| Frontend | React, TypeScript, Vite | Audit and approvals page, added after the API |
 | Audit storage | PostgreSQL, SQLAlchemy, Alembic | Queryable history with managed schema changes |
 | PII and secrets | Microsoft Presidio and custom regex rules | Presidio covers PII; the rules cover keys and tokens |
 | Injection detection | Rules first, then a classifier | Fast checks first, a model for harder cases |
@@ -48,48 +85,30 @@ If a check fails with an error, the request is denied.
 | Tests and quality | pytest, Ruff, mypy, GitHub Actions | Tests, linting and types checked on every push |
 | Packaging | Docker Compose | Starts the full demo with one command |
 
-Redis, OpenTelemetry and a dashboard are left out until there is a clear need.
+Redis and OpenTelemetry are left out until there is a clear need.
 
 ## File structure
 
 ```text
 AgentShield/
 ├── src/agentshield/
-│   ├── main.py               # Starts the gateway
-│   ├── config.py             # Settings from environment variables
-│   ├── models.py             # Shared types: Decision, ToolCall, Finding
-│   ├── pipeline.py           # Runs the checks and combines their decisions
-│   ├── proxy/                # MCP proxy: agent side and tool-server side
-│   ├── policy/               # Loads YAML policies and evaluates tool calls
-│   ├── detectors/
-│   │   ├── secrets.py        # API keys, tokens, private keys
-│   │   ├── pii.py            # Personal data
-│   │   └── injection.py      # Prompt injection
-│   ├── audit/                # Database models and audit writer
-│   └── api/                  # FastAPI routes: inspect, approvals, audit
-├── policies/default.yaml     # Example policy, denies by default
-├── migrations/               # Alembic database migrations
-├── examples/
-│   ├── demo_agent/           # LangGraph agent
-│   └── demo_tools/           # Sample MCP server with safe and risky tools
-├── evals/
-│   ├── datasets/             # Attack and legitimate requests
-│   └── run.py                # Block rate, false positives, latency
-├── tests/
-│   ├── unit/
-│   └── integration/
-├── .github/workflows/ci.yml
-├── .env.example
-├── .gitignore
-├── Dockerfile
-├── docker-compose.yml
-├── pyproject.toml
-└── README.md
+│   ├── main.py            # Command line
+│   ├── models.py          # Shared types: Action, Label, ToolCall, Decision
+│   ├── policy/            # YAML format and decision engine
+│   ├── proxy/             # MCP proxy
+│   └── audit/             # Audit log
+├── policies/default.yaml  # Policy for the demo tools
+├── examples/              # Demo tool server and scripted attack
+├── tests/                 # Unit and integration tests
+└── docs/research.md       # Similar projects and trends
 ```
+
+Planned: `detectors/`, `api/`, `frontend/`, `evals/`, database migrations and Docker files.
 
 ## Roadmap
 
-- [ ] **1. Tool control:** MCP proxy, YAML policy, approvals and audit log
+- [x] **1a. Tool control:** MCP proxy, YAML policy, data-flow rule and audit file
+- [ ] **1b. Approvals:** FastAPI service, PostgreSQL audit storage and a web page
 - [ ] **2. Data protection:** secret and PII detection
 - [ ] **3. Injection detection:** rules and a classifier
 - [ ] **4. Evaluation:** attack dataset with published results, including misses
