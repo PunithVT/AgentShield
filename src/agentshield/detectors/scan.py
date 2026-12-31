@@ -4,20 +4,21 @@ This is a best effort. Encoded, split or unusual values get through, so it adds 
 the policy and the data-flow rule and does not replace them.
 """
 
-import unicodedata
 from collections.abc import Collection
 from enum import StrEnum
 from typing import Any
 
+from agentshield.detectors.fold import fold
 from agentshield.detectors.personal_data import PERSONAL_DATA
 from agentshield.detectors.secrets import (
     SECRETS,
     assigned_secrets,
     is_secret_name,
     looks_secret,
+    url_passwords,
 )
 
-SECRET_KINDS = frozenset(SECRETS) | {"password"}
+SECRET_KINDS = frozenset(SECRETS) | {"password", "url_password"}
 PERSONAL_KINDS = frozenset(PERSONAL_DATA)
 
 
@@ -41,10 +42,13 @@ def _redact(value: Any, kinds: Collection[str], found: set[str]) -> Any:
     if isinstance(value, str):
         return _redact_text(value, kinds, found)
     if isinstance(value, dict):
-        return {
-            _redact(key, kinds, found): _redact_field(key, item, kinds, found)
-            for key, item in value.items()
-        }
+        fields: dict[Any, Any] = {}
+        for key, item in value.items():
+            name = base = _redact(key, kinds, found)
+            while name in fields:  # Two removed keys look the same.
+                name = f"{base} ({len(fields) + 1})"
+            fields[name] = _redact_field(key, item, kinds, found)
+        return fields
     if isinstance(value, list):
         return [_redact(item, kinds, found) for item in value]
     if isinstance(value, int) and not isinstance(value, bool):
@@ -64,7 +68,7 @@ def _redact_field(key: Any, value: Any, kinds: Collection[str], found: set[str])
 
 
 def _redact_text(text: str, kinds: Collection[str], found: set[str]) -> str:
-    folded, positions = _fold(text)
+    folded, positions = fold(text)
     spans = sorted(_spans(folded, kinds))
     if not spans:
         return text
@@ -83,30 +87,17 @@ def _spans(text: str, kinds: Collection[str]) -> list[tuple[int, int, str]]:
     spans = []
     for kind, pattern in SECRETS.items():
         if kind in kinds:
-            spans += [(*m.span(m.lastindex or 0), kind) for m in pattern.finditer(text)]
+            spans += [(*m.span(), kind) for m in pattern.finditer(text)]
     if "password" in kinds:
         spans += [(*span, "password") for span in assigned_secrets(text)]
+    if "url_password" in kinds:
+        spans += [(*span, "url_password") for span in url_passwords(text)]
     for kind, (pattern, is_valid) in PERSONAL_DATA.items():
         if kind in kinds:
-            spans += [(*m.span(), kind) for m in pattern.finditer(text) if is_valid(m[0])]
+            spans += [
+                (*m.span("value"), kind) for m in pattern.finditer(text) if is_valid(m["value"])
+            ]
     return spans
-
-
-def _fold(text: str) -> tuple[str, list[int] | None]:
-    """Undo simple disguises: invisible characters, full-width letters, odd spaces.
-
-    Also returns where each character came from, or None if nothing moved.
-    """
-    if text.isascii():
-        return text, None
-    chars, positions = [], []
-    for position, char in enumerate(text):
-        if unicodedata.category(char) == "Cf":
-            continue
-        plain = unicodedata.normalize("NFKC", char)
-        chars.append(plain if len(plain) == 1 else char)
-        positions.append(position)
-    return "".join(chars), positions
 
 
 def _marker(kind: str) -> str:

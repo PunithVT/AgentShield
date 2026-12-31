@@ -59,6 +59,7 @@ class PolicyEngine:
                 reason=(
                     "This session has handled untrusted content and private data, "
                     "so sending data externally is restricted."
+                    + (f" {sensitive.reason}" if sensitive is not None else "")
                 ),
             )
 
@@ -101,7 +102,7 @@ class PolicyEngine:
     def _check_sensitive_arguments(self, rule: ToolRule, call: ToolCall) -> Decision | None:
         """Return the strictest decision, or None if nothing sensitive was found."""
         detection = self._policy.detection
-        found: list[Decision] = []
+        found: dict[Action, dict[Category, frozenset[str]]] = {}
         for category, action, kinds in (
             (Category.SECRETS, detection.secrets.in_arguments, SECRET_KINDS),
             (
@@ -113,13 +114,16 @@ class PolicyEngine:
             if action is Action.ALLOW or category in rule.accepts:
                 continue
             if names := find_in_value(call.arguments, kinds):
-                reason = (
-                    f"The arguments seem to contain sensitive data: {', '.join(sorted(names))}."
+                found.setdefault(action, {})[category] = names
+        for action in (Action.DENY, Action.REQUIRE_APPROVAL):
+            if categories := found.get(action):
+                listed = ", ".join(sorted(frozenset().union(*categories.values())))
+                return Decision(
+                    action=action,
+                    rule=f"{next(iter(categories))}_in_arguments",
+                    reason=f"The arguments seem to contain sensitive data: {listed}.",
                 )
-                found.append(
-                    Decision(action=action, rule=f"{category}_in_arguments", reason=reason)
-                )
-        return min(found, key=lambda item: item.action is not Action.DENY, default=None)
+        return None
 
     def _completes_exfiltration_path(self, labels: frozenset[Label]) -> bool:
         # A tool's own private data can leave in the same call. Its own untrusted

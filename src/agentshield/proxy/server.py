@@ -9,10 +9,11 @@ import logging
 from typing import Any
 
 import anyio
-from mcp import Client
+from mcp import Client, MCPError
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
 from mcp.types import (
+    INTERNAL_ERROR,
     CallToolRequestParams,
     CallToolResult,
     ListToolsResult,
@@ -57,7 +58,11 @@ def create_proxy(
     async def list_tools(
         _: ServerRequestContext[Any], params: PaginatedRequestParams | None
     ) -> ListToolsResult:
-        result = await upstream.list_tools(cursor=params.cursor if params else None)
+        try:
+            result = await upstream.list_tools(cursor=params.cursor if params else None)
+        except Exception as exc:
+            _log_failure("Could not list the tools", exc)
+            raise MCPError(INTERNAL_ERROR, "The tool server failed to list its tools.") from None
         visible = [tool for tool in result.tools if engine.is_visible(tool.name)]
         return result.model_copy(update={"tools": visible})
 
@@ -67,16 +72,16 @@ def create_proxy(
         try:
             call = ToolCall(name=params.name, arguments=params.arguments or {})
             refusal = await _authorize(call, engine, audit, approver)
-        except Exception:
-            logger.exception("Security check failed; denying the call")
+        except Exception as exc:
+            _log_failure("Security check failed; denying the call", exc)
             return _blocked("The security check failed, so the call was denied.")
         if refusal is not None:
             return _blocked(refusal)
 
         try:
             result = await upstream.call_tool(call.name, call.arguments)
-        except Exception:
-            logger.exception("Tool server failed")
+        except Exception as exc:
+            _log_failure("Tool server failed", exc)
             return _error("The tool server failed to complete the call.")
 
         try:
@@ -85,8 +90,8 @@ def create_proxy(
             if decision is not None:
                 with anyio.CancelScope(shield=True):
                     await audit.write(call, decision, seen)
-        except Exception:
-            logger.exception("Result check failed; withholding the result")
+        except Exception as exc:
+            _log_failure("Result check failed; withholding the result", exc)
             return _blocked("The tool ran, but its result could not be checked and was withheld.")
         if decision is not None and decision.action is Action.DENY:
             return _blocked(decision.reason)
@@ -110,8 +115,8 @@ async def _authorize(
         except asyncio.CancelledError:
             try:
                 await _settle(call, engine, audit, (decision, _CANCELLED))
-            except Exception:
-                logger.exception("Could not log a cancelled approval")
+            except Exception as exc:
+                _log_failure("Could not log a cancelled approval", exc)
             raise
         decision = await _settle(call, engine, audit, (decision, answer))
     return None if decision.action is Action.ALLOW else decision.reason
@@ -154,6 +159,11 @@ def _apply_answer(asked: Decision, answer: Decision, current: Decision) -> Decis
             reason="The session changed while waiting, so the approval no longer applies.",
         )
     return answer
+
+
+def _log_failure(what: str, exc: Exception) -> None:
+    # Only the type: messages and tracebacks can quote what a tool was sent or returned.
+    logger.error("%s (%s)", what, type(exc).__name__)
 
 
 def _blocked(reason: str) -> CallToolResult:

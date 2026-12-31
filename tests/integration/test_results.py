@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
-from mcp import Client
+from mcp import Client, MCPError
 from mcp.server.lowlevel import Server
 from mcp.types import (
     BlobResourceContents,
@@ -162,6 +162,35 @@ def test_personal_data_in_arguments_can_need_approval() -> None:
         assert log.events == [("require_approval", "personal_data_in_arguments")] and ran == []
 
     play(text("ok"), scenario, personal_data={"in_arguments": "require_approval"})
+
+
+def test_failures_do_not_repeat_what_the_tool_said(caplog: pytest.LogCaptureFixture) -> None:
+    async def fail(*_: Any) -> Any:
+        raise MCPError(-32000, f"failed with {KEY}")
+
+    async def go() -> None:
+        policy = Policy.model_validate({"version": 1, "tools": TOOLS})
+        tools: Server[Any] = Server("tools", on_list_tools=fail, on_call_tool=fail)
+        async with Client(tools) as upstream:
+            async with Client(create_proxy(upstream, PolicyEngine(policy), Log())) as agent:
+                assert KEY not in (await agent.call_tool("read", {})).model_dump_json()
+                with pytest.raises(MCPError) as caught:
+                    await agent.list_tools()
+                assert KEY not in str(caught.value)
+
+    asyncio.run(asyncio.wait_for(go(), 10))
+    ours = [record for record in caplog.records if record.name.startswith("agentshield")]
+    assert len(ours) == 2 and all(KEY not in record.getMessage() for record in ours)
+    assert all(record.exc_info is None for record in ours)
+
+
+def test_approval_names_every_kind_of_sensitive_data() -> None:
+    async def scenario(agent: Client, log: Log, _: list[str]) -> None:
+        await agent.call_tool("post", {"text": f"{KEY} {CARD}"})
+        assert "aws_access_key" in log.text and "payment_card" in log.text
+
+    ask = {"in_arguments": "require_approval"}
+    play(text("ok"), scenario, secrets=ask, personal_data=ask)
 
 
 def test_checks_can_be_switched_off() -> None:
