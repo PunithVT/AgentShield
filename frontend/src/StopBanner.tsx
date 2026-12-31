@@ -3,11 +3,12 @@ import { formatTime } from "./format";
 import type { StopControl } from "./useStop";
 
 /** Says that all tools are stopped, and is the only place to start them again. */
-export function StopBanner({ state, problem, sending, failure, set }: StopControl) {
+export function StopBanner({ state, uncertain, sending, failure, restart }: StopControl) {
   const stopped = state?.stopped === true;
-  const stale = problem !== null;
   let warning = failure?.message ?? null;
-  if (warning === null && stale) {
+  if (warning === null && sending === "restart") {
+    warning = "Waiting for the server to allow tool calls again.";
+  } else if (warning === null && uncertain) {
     warning = stopped
       ? "Cannot check whether tool calls are still stopped."
       : "Cannot check whether tool calls are stopped.";
@@ -18,11 +19,11 @@ export function StopBanner({ state, problem, sending, failure, set }: StopContro
         <div className="stopped">
           <WarningIcon />
           <p>
-            <strong>All tool calls {stale ? "were" : "are"} blocked</strong>
+            <strong>All tool calls {uncertain ? "were" : "are"} blocked</strong>
             {state.changed_at !== null && ` since ${formatTime(Date.parse(state.changed_at))}`}. Calls
             that were already running were not interrupted. Approving a request will not run it.
           </p>
-          <button type="button" disabled={sending} onClick={() => void set(false)}>
+          <button type="button" disabled={sending !== null} onClick={restart}>
             Allow tool calls again
           </button>
         </div>

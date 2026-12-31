@@ -22,8 +22,7 @@ export function Console({ api, onSignOut }: Props) {
   const approvals = useApprovals(api);
   const { waiting } = approvals;
   const stop = useStop(api);
-  // If the state may be old, the button must still work.
-  const stopped = stop.state?.stopped === true && stop.problem === null;
+  const stopped = stop.state?.stopped === true && !stop.uncertain;
 
   useEffect(() => {
     document.title = `${waiting > 0 ? `(${waiting}) ` : ""}Bufferstop`;
@@ -52,15 +51,9 @@ export function Console({ api, onSignOut }: Props) {
           {tab("approvals", waiting > 0 ? `Approvals (${waiting})` : "Approvals")}
           {tab("activity", "Activity")}
         </nav>
-        {/* Never turns into the restart button, so a double click cannot undo a stop. */}
-        <button
-          type="button"
-          className="stop"
-          aria-disabled={stopped || stop.sending}
-          onClick={() => {
-            if (!stopped) void stop.set(true);
-          }}
-        >
+        {/* Always sends a stop, because the state shown can be seconds old. It never turns
+            into the restart button, so a double click cannot undo a stop. */}
+        <button type="button" className={stopped ? "stop done" : "stop"} onClick={stop.stop}>
           <StopIcon />
           {stopped ? "Stopped" : "Stop all tools"}
         </button>

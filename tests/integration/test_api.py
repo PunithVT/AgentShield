@@ -3,6 +3,7 @@
 import json
 import sqlite3
 import stat
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -18,6 +19,7 @@ from sqlalchemy import Engine, text
 from bufferstop.api import Settings, create_app
 from bufferstop.api.database import connect, has_tables, overwrite_erased_data
 from bufferstop.api.settings import DATABASE_URL
+from bufferstop.api.store import Store
 from bufferstop.tokens import ConfigError
 
 AS_GATEWAY = {"Authorization": f"Bearer {GATEWAY}"}
@@ -413,3 +415,24 @@ def test_stop_state(api: TestClient, clock: Clock, engine: Engine) -> None:
     with engine.begin() as connection:
         connection.execute(text("DELETE FROM stop"))
     assert api.get("/api/gateway/stop", headers=AS_GATEWAY).status_code == 500
+
+
+def test_a_stop_waits_for_a_restart_that_is_being_saved(
+    engine: Engine, database_url: str, clock: Clock
+) -> None:
+    store = Store(engine, clock)
+    store.set_stop(True)
+    if engine.dialect.name != "postgresql":
+        assert store.set_stop(False).stopped is False
+        assert store.set_stop(True).stopped is True
+        return
+    other = connect(database_url)
+    with ThreadPoolExecutor(1) as pool:
+        with other.begin() as connection:
+            connection.execute(text("UPDATE stop SET stopped = false"))
+            pressed = pool.submit(store.set_stop, True)
+            time.sleep(0.3)
+            assert not pressed.done()
+        assert pressed.result(5).stopped is True
+    other.dispose()
+    assert store.get_stop().stopped is True

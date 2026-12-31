@@ -371,7 +371,7 @@ def test_update_lock_from_the_command_line(tmp_path: Path) -> None:
         (["--tools-lock", "missing.json"], "cannot load tool lock"),
         (["--stop-file", "missing/STOP"], "does not exist"),
         (["--tools-lock", "x.json", "--update-lock"], "failed to list its tools"),
-        ([], "did not start or closed the connection"),
+        ([], "did not answer or closed the connection"),
     ],
 )
 def test_command_line_mistakes(
@@ -420,3 +420,42 @@ def test_missing_server_command_is_reported_without_a_stack_trace(tmp_path: Path
     )
     assert done.returncode == 2 and "no-such-command" in done.stderr
     assert "Traceback" not in done.stderr
+
+
+def test_check_cancelled_while_asking_about_the_stop_is_logged() -> None:
+    class Slow:
+        async def is_stopped(self) -> bool:
+            await asyncio.sleep(0.5)
+            return False
+
+    async def scenario(world: World) -> None:
+        with anyio.move_on_after(0.1):
+            await world.call("read")
+        for _ in range(100):
+            if world.events:
+                break
+            await asyncio.sleep(0.02)
+        assert world.events == [("read", "deny", "check_cancelled")] and world.ran == []
+
+    play(scenario, lock=locked(tool("read")), switches=[Slow()])
+
+
+def test_changed_tool_is_logged_later_if_the_first_write_fails() -> None:
+    async def scenario(world: World) -> None:
+        await world.names()
+
+        async def fail() -> None:
+            world.events.clear()
+            raise OSError("disk full")
+
+        world.during_write = fail
+        world.pages = [[tool("read", "Changed."), tool("write")]]
+        with pytest.raises(MCPError):
+            await world.names()
+        world.during_write = None
+        world.pages = [[tool("write")]]
+        for _ in range(2):
+            assert await world.names() == ["write"]
+        assert world.events == [("read", "deny", "tool_changed")]
+
+    play(scenario)

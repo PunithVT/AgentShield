@@ -79,14 +79,14 @@ class Store:
 
     def set_stop(self, stopped: bool) -> StopState:
         with Session(self._engine) as db, db.begin():
-            # Pressing stop twice keeps the time of the first press.
-            db.execute(
-                update(StopRow)
-                .where(StopRow.id == 1, StopRow.stopped != stopped)
-                .values(stopped=stopped, changed_at=self._clock())
-                .execution_options(synchronize_session=False)
-            )
-            return StopState.model_validate(db.get_one(StopRow, 1))
+            # Locked, so that a stop and a restart at the same moment happen one after
+            # the other and neither answers with the other's result.
+            row = db.get_one(StopRow, 1, with_for_update=True)
+            if row.stopped != stopped:  # Pressing stop twice keeps the time of the first.
+                row.stopped = stopped
+                row.changed_at = self._clock()
+                db.flush()
+            return StopState.model_validate(row)
 
     def add_approval(self, new: NewApproval) -> ApprovalState:
         with Session(self._engine) as db, db.begin():

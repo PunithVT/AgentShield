@@ -26,7 +26,7 @@ class ApiClient:
         self, url: str, token: str, transport: httpx2.AsyncBaseTransport | None = None
     ) -> None:
         check_token(token, GATEWAY_TOKEN)
-        base_url, loopback = _check_url(url)
+        base_url, loopback = check_url(url)
         self._http = httpx2.AsyncClient(
             base_url=base_url,
             headers={"Authorization": f"Bearer {token}"},
@@ -72,19 +72,19 @@ class ApiClient:
         return data
 
 
-def _check_url(url: str) -> tuple[httpx2.URL, bool]:
+def check_url(url: str, name: str = "the API URL") -> tuple[httpx2.URL, bool]:
     """Return the URL and whether its host is this machine."""
     try:
         parsed = httpx2.URL(url)
     except httpx2.InvalidURL:
-        raise ConfigError("the API URL is not valid") from None
+        raise ConfigError(f"{name} is not valid") from None
     if parsed.scheme not in ("http", "https") or not parsed.host:
-        raise ConfigError("the API URL must start with https:// or http://")
+        raise ConfigError(f"{name} must start with https:// or http://")
     if parsed.userinfo or parsed.query or parsed.fragment:
-        raise ConfigError("the API URL must not contain credentials, a query or a fragment")
+        raise ConfigError(f"{name} must not contain credentials, a query or a fragment")
     loopback = _is_loopback(parsed.host)
     if parsed.scheme == "http" and not loopback:
-        raise ConfigError("the API URL must use https:// unless the host is this machine")
+        raise ConfigError(f"{name} must use https:// unless the host is this machine")
     return parsed, loopback
 
 

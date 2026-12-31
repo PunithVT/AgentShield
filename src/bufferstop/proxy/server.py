@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from typing import Any
 
 import anyio
-from mcp import Client, MCPError
+from mcp import MCPError
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
 from mcp.types import (
@@ -29,7 +29,7 @@ from bufferstop.audit import AuditLog
 from bufferstop.models import Action, Decision, ToolCall
 from bufferstop.policy import PolicyEngine
 from bufferstop.proxy.results import check_description, check_result
-from bufferstop.proxy.tool_lock import ToolLock, list_all
+from bufferstop.proxy.tool_lock import ToolLock, Upstream, list_all
 from bufferstop.stop import StopSwitch
 
 logger = logging.getLogger(__name__)
@@ -67,7 +67,7 @@ _CANCELLED = Decision(
 
 
 def create_proxy(
-    upstream: Client,
+    upstream: Upstream,
     engine: PolicyEngine,
     audit: AuditLog,
     approver: Approver | None = None,
@@ -82,24 +82,28 @@ def create_proxy(
     """
     tool_lock = lock or ToolLock()
     flagged: set[str] = set()  # Tools whose description was already logged.
+    unlogged: dict[str, Decision] = {}  # Blocked tools. Kept until the log write works.
 
     async def review(tools: list[Tool]) -> list[Tool]:
         """Check the tools before the agent sees them, and return the ones it may see."""
         for tool in tools:
             if not engine.is_visible(tool.name):
                 continue
-            seen = engine.seen
             problem = tool_lock.check(tool)
             if problem is not None:
-                decision: Decision | None = engine.block(tool.name, problem)
-            else:
-                decision = check_description(tool, engine)
-                if tool.name in flagged:
+                unlogged[tool.name] = engine.block(tool.name, problem)
+        with anyio.CancelScope(shield=True):
+            for name, decision in list(unlogged.items()):
+                await audit.write(ToolCall(name=name, arguments={}), decision, engine.seen)
+                unlogged.pop(name, None)
+            for tool in tools:
+                if not engine.is_visible(tool.name):
                     continue
-            if decision is not None:
-                with anyio.CancelScope(shield=True):
-                    await audit.write(ToolCall(name=tool.name, arguments={}), decision, seen)
-                flagged.add(tool.name)
+                seen = engine.seen
+                found = check_description(tool, engine)
+                if found is not None and tool.name not in flagged:
+                    await audit.write(ToolCall(name=tool.name, arguments={}), found, seen)
+                    flagged.add(tool.name)
         return [tool for tool in tools if engine.is_visible(tool.name)]
 
     async def fetch_and_review() -> list[Tool]:
@@ -115,10 +119,10 @@ def create_proxy(
             or not engine.is_visible(call.name)
         ):
             return None
-        if await _is_stopped(switches):
-            await _log_denial(call, _STOPPED)
-            return _STOPPED.reason
         try:
+            if await _is_stopped(switches):
+                await _log_denial(call, _STOPPED)
+                return _STOPPED.reason
             await fetch_and_review()
         except asyncio.CancelledError:
             await _log_denial(call, _CHECK_CANCELLED)
@@ -183,7 +187,13 @@ def create_proxy(
             return _blocked(decision.reason)
         return result
 
-    return Server("bufferstop", on_list_tools=list_tools, on_call_tool=call_tool)
+    return Server(
+        "bufferstop",
+        on_list_tools=list_tools,
+        on_call_tool=call_tool,
+        # Otherwise the SDK lists the server's tools before each HTTP call, even a stopped one.
+        get_tool_input_schema=lambda _: None,
+    )
 
 
 async def _authorize(

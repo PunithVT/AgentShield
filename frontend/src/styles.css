@@ -291,7 +291,7 @@ label {
   margin-left: auto;
 }
 
-.stop:not([aria-disabled="true"]) {
+.stop:not(.done) {
   border-color: var(--bad);
   color: var(--bad);
 }

@@ -9,12 +9,12 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from mcp import Client, MCPError, StdioServerParameters
-from mcp.server.stdio import stdio_server
+import httpx2
+from mcp import MCPError
 from mcp.types import Tool
 from pydantic import ValidationError
 
-from bufferstop.api_client import ApiClient
+from bufferstop.api_client import ApiClient, check_url
 from bufferstop.approval import MAX_TIMEOUT, MIN_TIMEOUT, ApiApprover, Approver
 from bufferstop.audit import ApiAuditLog, AuditLog, JsonlAuditLog
 from bufferstop.policy import Policy, PolicyEngine, PolicyError, load_policy
@@ -23,9 +23,11 @@ from bufferstop.proxy.results import check_description
 from bufferstop.proxy.tool_lock import ToolLock, ToolLockError, list_all, load_lock, save_lock
 from bufferstop.stop import ApiStop, StopFile, StopSwitch
 from bufferstop.text import clean
-from bufferstop.tokens import GATEWAY_TOKEN, ConfigError, read_token
+from bufferstop.tokens import AGENT_TOKEN, GATEWAY_TOKEN, ConfigError, read_token
+from bufferstop.transport import LOOPBACK, UpstreamError, connect_upstream, serve_agent
 
 DEFAULT_AUDIT_LOG = Path("bufferstop-audit.jsonl")
+_LIST_ERRORS = (UpstreamError, MCPError, httpx2.HTTPError, ToolLockError, ValidationError)
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -74,20 +76,60 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help="write the server's current tools to --tools-lock, then exit",
     )
-    parser.add_argument("command", nargs="+", help="tool server command, after --")
+    parser.add_argument(
+        "--url", help="connect to a tool server over Streamable HTTP instead of starting one"
+    )
+    parser.add_argument(
+        "--url-token-env",
+        metavar="NAME",
+        help="environment variable with the bearer token for --url",
+    )
+    parser.add_argument(
+        "--listen",
+        type=_port,
+        metavar="PORT",
+        help=f"serve the agent at http://{LOOPBACK}:PORT/mcp instead of stdio, using {AGENT_TOKEN}",
+    )
+    parser.add_argument("command", nargs="*", help="tool server command, after --")
     args = parser.parse_args(argv)
     if args.api_url is not None and args.audit_log is not None:
         parser.error("use --audit-log or --api-url, not both")
+    if (args.url is None) == (not args.command):
+        parser.error("give either a tool server command or --url")
+    if args.url is not None and args.env:
+        parser.error("--env only works with a tool server command")
+    if args.url is None and args.url_token_env is not None:
+        parser.error("--url-token-env needs --url")
     if args.update_lock and args.tools_lock is None:
         parser.error("--update-lock needs --tools-lock")
     if args.stop_file is not None and not args.stop_file.parent.is_dir():
         parser.error("the folder of --stop-file does not exist")
-    if any(name.upper().startswith("BUFFERSTOP_") for name in args.env):
+    names = [*args.env, *([args.url_token_env] if args.url_token_env is not None else [])]
+    if any(name.upper().startswith("BUFFERSTOP_") for name in names):
         parser.error("Bufferstop's own settings cannot be passed to the tool server")
-    missing = [name for name in args.env if name not in os.environ]
+    missing = [name for name in names if name not in os.environ]
     if missing:
         parser.error(f"environment variables not set: {', '.join(missing)}")
     return args
+
+
+def _port(value: str) -> int:
+    port = int(value)
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError("must be from 1 to 65535")
+    return port
+
+
+def _check_connections(args: argparse.Namespace) -> None:
+    """Report mistakes before anything is started."""
+    if args.url is not None:
+        check_url(args.url, "the tool server URL")
+    if args.url_token_env is not None:
+        token = os.environ[args.url_token_env]
+        if not token or not all("!" <= char <= "~" for char in token):
+            raise ConfigError(f"{args.url_token_env} must be ASCII characters without spaces")
+    if args.listen is not None:
+        read_token(os.environ, AGENT_TOKEN)
 
 
 def _approval_timeout(value: str) -> int:
@@ -97,25 +139,13 @@ def _approval_timeout(value: str) -> int:
     return seconds
 
 
-def _server(args: argparse.Namespace) -> StdioServerParameters:
-    return StdioServerParameters(
-        command=args.command[0],
-        args=args.command[1:],
-        env={name: os.environ[name] for name in args.env},
-    )
-
-
 async def _update_lock(args: argparse.Namespace, policy: Policy) -> None:
     engine = PolicyEngine(policy)
     tools: list[Tool] | None = None
     try:
-        async with Client(_server(args)) as upstream:
+        async with connect_upstream(args) as upstream:
             tools = [tool for tool in await list_all(upstream) if engine.is_visible(tool.name)]
-    except* (
-        MCPError,
-        ToolLockError,
-        ValidationError,
-    ) as failed:  # The client can wrap errors in a group.
+    except* _LIST_ERRORS as failed:  # The client can wrap errors in a group.
         logging.getLogger(__name__).debug("Listing failed", exc_info=failed)
     if tools is None:
         raise ToolLockError("the tool server failed to list its tools")
@@ -136,12 +166,11 @@ async def _serve(
 ) -> None:
     if args.stop_file is not None:
         switches = (*switches, StopFile(args.stop_file))
-    async with Client(_server(args)) as upstream:
+    async with connect_upstream(args) as upstream:
         proxy = create_proxy(
             upstream, PolicyEngine(policy), audit, approver, lock=lock, switches=switches
         )
-        async with stdio_server() as (read, write):
-            await proxy.run(read, write, proxy.create_initialization_options())
+        await serve_agent(proxy, args.listen)
 
 
 async def _serve_with_file(
@@ -183,6 +212,7 @@ def main(argv: list[str] | None = None) -> int:
     session = uuid4().hex
     try:
         policy = load_policy(args.policy)
+        _check_connections(args)
         if args.update_lock:
             return _run_update(args, policy)
         lock = load_lock(args.tools_lock) if args.tools_lock is not None else None
@@ -203,8 +233,8 @@ def main(argv: list[str] | None = None) -> int:
         return_code = 130
     except* OSError as failed:
         return_code, problem = 2, str(_first(failed))
-    except* MCPError:
-        return_code, problem = 2, "the tool server did not start or closed the connection"
+    except* (UpstreamError, MCPError, httpx2.HTTPError):
+        return_code, problem = 2, str(UpstreamError())
     else:
         return_code = 0
     if problem:

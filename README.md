@@ -29,6 +29,23 @@ uv run bufferstop --policy policy.yaml -- your-server-command
 The tool server does not inherit your environment variables. Pass the ones it needs
 with `--env NAME`.
 
+### Over HTTP
+
+To protect a remote tool server, give its address instead of a command. It must use `https://`,
+unless it runs on this machine. `--url-token-env` names the environment variable that holds the
+server's bearer token, so the agent never sees it:
+
+```bash
+uv run bufferstop --policy policy.yaml --url https://tools.example.com/mcp --url-token-env TOOLS_TOKEN
+```
+
+To let the agent connect over HTTP too, set `BUFFERSTOP_AGENT_TOKEN` (32 characters or more) and add
+`--listen 8900`. The agent then connects to `http://127.0.0.1:8900/mcp` with that bearer token. Only
+this machine can connect.
+
+Run one gateway for each agent. Everyone who connects to a gateway shares one session, and it keeps
+its `untrusted` and `private` marks until the gateway restarts.
+
 ## Approve calls from a web page
 
 Tools marked `require_approval` can wait for a person. You need Node 20.19 or later to build the page.
@@ -184,6 +201,7 @@ bufferstop/
 │   ├── audit/             # Audit log, to a file or the API
 │   ├── approval.py        # Waits for a person's decision
 │   ├── stop.py            # Kill switch
+│   ├── transport.py       # Connections over stdio and HTTP
 │   └── api/               # FastAPI service and database
 ├── frontend/              # React page for approvals and activity
 ├── migrations/            # Alembic database migrations
@@ -206,7 +224,8 @@ Planned: Docker files. The API runs from a source checkout only.
 - [x] **3b. Kill switch and tool lock**
 - [ ] **3c. Injection classifier:** a small model for what the rules miss
 - [ ] **4. Evaluation:** attack dataset with published results, including misses
-- [ ] **5. More connections:** Streamable HTTP servers, then WebSocket
+- [x] **5a. Streamable HTTP:** for tool servers and agents
+- [ ] **5b. WebSocket**
 - [ ] **6. Containment:** a process sandbox, and a single file to install
 - [ ] **7. Demos:** the five scenarios below, with a video
 

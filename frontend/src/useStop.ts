@@ -1,9 +1,11 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { describeError, type Api, type StopState } from "./api";
 import { usePoll } from "./usePoll";
 
 const STOP_POLL_MS = 2_000;
+/** After this long without an answer, the state on screen may be wrong. */
+const OLD_AFTER_MS = 5_000;
 
 interface Failure {
   wanted: boolean;
@@ -13,51 +15,97 @@ interface Failure {
 export interface StopControl {
   /** Null until loaded. */
   state: StopState | null;
-  /** Why the state on screen may be old, or null. */
-  problem: string | null;
-  sending: boolean;
+  /** The server has not confirmed the state recently. */
+  uncertain: boolean;
+  /** What the request being sent asks for, or null. */
+  sending: "stop" | "restart" | null;
   /** The last press, if it may not have worked. */
   failure: Failure | null;
-  set: (stopped: boolean) => Promise<void>;
+  stop: () => void;
+  restart: () => void;
 }
 
 export function useStop(api: Api): StopControl {
   const [state, setState] = useState<StopState | null>(null);
-  const [sending, setSending] = useState(false);
+  const [sending, setSending] = useState<"stop" | "restart" | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
-  const inFlight = useRef(false);
+  /** The newest press. An answer to an older one is ignored. */
+  const press = useRef(0);
+  const pending = useRef<{ wanted: boolean; settled: Promise<unknown> } | null>(null);
 
   const load = useCallback((signal: AbortSignal) => api.stopState(signal), [api]);
   const apply = useCallback((next: StopState) => {
-    // An answer from before the press could show the old state.
-    if (inFlight.current) return;
     setState(next);
     // The press did work, and only its answer was lost.
-    setFailure((last) => (last?.wanted === next.stopped ? null : last));
+    if (pending.current === null) {
+      setFailure((last) => (last?.wanted === next.stopped ? null : last));
+    }
   }, []);
-  const { problem, refresh } = usePoll(load, apply, STOP_POLL_MS);
+  const { updatedAt, problem, refresh } = usePoll(load, apply, STOP_POLL_MS);
+  const old = useIsOld(updatedAt);
 
-  const set = useCallback(
-    async (stopped: boolean): Promise<void> => {
-      if (inFlight.current) return;
-      inFlight.current = true;
-      setSending(true);
+  const send = useCallback(
+    async (wanted: boolean): Promise<void> => {
+      const earlier = pending.current;
+      // A stop may overtake a restart, but never the other way round.
+      if (earlier !== null && (earlier.wanted || !wanted)) return;
+      const own = ++press.current;
+      const isNewest = (): boolean => press.current === own;
+      const request = api.setStop(wanted);
+      pending.current = { wanted, settled: request.catch(() => undefined) };
+      setSending(wanted ? "stop" : "restart");
       setFailure(null);
+
+      const failed = (reason: string): void => {
+        const name = wanted ? "Stop" : "Restart";
+        setFailure({ wanted, message: `${reason}${name} not confirmed. Try again.` });
+      };
       try {
-        setState(await api.setStop(stopped));
+        const answer = await request;
+        if (!isNewest()) return;
+        setState(answer);
+        if (answer.stopped !== wanted) failed("");
       } catch (error) {
-        const name = stopped ? "Stop" : "Restart";
-        const message = `${describeError(error)} ${name} not confirmed. Try again.`;
-        setFailure({ wanted: stopped, message });
-      } finally {
-        inFlight.current = false;
-        setSending(false);
-        // Cancels any request that began before the press.
-        refresh();
+        if (!isNewest()) return;
+        failed(`${describeError(error)} `);
       }
+      pending.current = null;
+      setSending(null);
+      // Cancels any check that began before the press.
+      refresh();
+
+      if (earlier === null) return;
+      // The restart that was overtaken may still reach the server after the stop.
+      await earlier.settled;
+      if (!isNewest()) return;
+      try {
+        await api.setStop(true);
+      } catch (error) {
+        if (isNewest()) failed(`${describeError(error)} `);
+      }
+      if (isNewest()) refresh();
     },
     [api, refresh],
   );
+  const stop = useCallback(() => void send(true), [send]);
+  const restart = useCallback(() => void send(false), [send]);
 
-  return { state, problem, sending, failure, set };
+  const uncertain = problem !== null || old || sending === "restart";
+  return { state, uncertain, sending, failure, stop, restart };
+}
+
+function useIsOld(updatedAt: number | null): boolean {
+  const [old, setOld] = useState(false);
+  useEffect(() => {
+    const since = updatedAt ?? Date.now();
+    const check = (): void => {
+      setOld(Date.now() - since > OLD_AFTER_MS);
+    };
+    check();
+    const timer = setInterval(check, 500);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [updatedAt]);
+  return old;
 }
