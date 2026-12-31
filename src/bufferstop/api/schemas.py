@@ -5,8 +5,8 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
-from agentshield.approval import MAX_ARGUMENTS, MAX_TIMEOUT, MIN_TIMEOUT, ApprovalStatus
-from agentshield.models import Action
+from bufferstop.approval import MAX_ARGUMENTS, MAX_TIMEOUT, MIN_TIMEOUT, ApprovalStatus
+from bufferstop.models import Action
 
 
 def _no_nul(value: str) -> str:

@@ -2,8 +2,8 @@
 
 from collections.abc import Mapping
 
-GATEWAY_TOKEN = "AGENTSHIELD_GATEWAY_TOKEN"  # noqa: S105 - a variable name, not a token
-OPERATOR_TOKEN = "AGENTSHIELD_OPERATOR_TOKEN"  # noqa: S105
+GATEWAY_TOKEN = "BUFFERSTOP_GATEWAY_TOKEN"  # noqa: S105 - a variable name, not a token
+OPERATOR_TOKEN = "BUFFERSTOP_OPERATOR_TOKEN"  # noqa: S105
 MIN_LENGTH = 32
 
 

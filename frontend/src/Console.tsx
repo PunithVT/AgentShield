@@ -20,7 +20,7 @@ export function Console({ api, onSignOut }: Props) {
   const { waiting } = approvals;
 
   useEffect(() => {
-    document.title = `${waiting > 0 ? `(${waiting}) ` : ""}AgentShield`;
+    document.title = `${waiting > 0 ? `(${waiting}) ` : ""}Bufferstop`;
   }, [waiting]);
 
   const tab = useCallback(
@@ -41,7 +41,7 @@ export function Console({ api, onSignOut }: Props) {
   return (
     <>
       <header className="top">
-        <strong className="product">AgentShield</strong>
+        <strong className="product">Bufferstop</strong>
         <nav aria-label="Views">
           {tab("approvals", waiting > 0 ? `Approvals (${waiting})` : "Approvals")}
           {tab("activity", "Activity")}

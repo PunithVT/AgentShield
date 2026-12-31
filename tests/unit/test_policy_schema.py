@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from agentshield.policy import PolicyError, load_policy
+from bufferstop.policy import PolicyError, load_policy
 
 ROOT = Path(__file__).parents[2]
 

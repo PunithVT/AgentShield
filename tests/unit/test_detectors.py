@@ -3,8 +3,8 @@ from typing import Any
 
 import pytest
 
-from agentshield.detectors import find_in_value, redact_value
-from agentshield.detectors.scan import PERSONAL_KINDS, SECRET_KINDS
+from bufferstop.detectors import find_in_value, redact_value
+from bufferstop.detectors.scan import PERSONAL_KINDS, SECRET_KINDS
 
 ALL = SECRET_KINDS | PERSONAL_KINDS
 X = "aB3" * 30  # Tokens are assembled here, so that scanners do not report this file.
@@ -45,16 +45,16 @@ X = "aB3" * 30  # Tokens are assembled here, so that scanners do not report this
 def test_finds_and_removes(kind: str, secret: str) -> None:
     text, found = redact_value(f"Before {secret} AFTER", {kind})
     assert found == {kind}
-    assert text == f"Before [removed by AgentShield: {kind}] AFTER"
+    assert text == f"Before [removed by Bufferstop: {kind}] AFTER"
 
 
 def test_private_key_is_removed_even_if_cut_off() -> None:
     whole = (
         "a\n-----BEGIN RSA " + "PRIVATE KEY-----\nMIIEabcdef12\n-----END RSA PRIVATE KEY-----\nb"
     )
-    assert redact_value(whole, ALL)[0] == "a\n[removed by AgentShield: private_key]\nb"
+    assert redact_value(whole, ALL)[0] == "a\n[removed by Bufferstop: private_key]\nb"
     cut = "a\n-----BEGIN " + "PRIVATE KEY-----\nMIIEabcdef12\nMIIdef"
-    assert redact_value(cut, ALL)[0] == "a\n[removed by AgentShield: private_key]"
+    assert redact_value(cut, ALL)[0] == "a\n[removed by Bufferstop: private_key]"
 
 
 @pytest.mark.parametrize(
@@ -129,7 +129,7 @@ def test_removes_the_whole_password(template: str, secret: str) -> None:
 @pytest.mark.parametrize("secret", ["Tr0ub4dor;33xyz", "Tr0ub,4dor'33xyz", "a1" * 400])
 def test_removes_a_quoted_password_up_to_its_quote(secret: str) -> None:
     text = redact_value(f'password: "{secret}", port: 1', SECRET_KINDS)[0]
-    assert text == 'password: "[removed by AgentShield: password]", port: 1'
+    assert text == 'password: "[removed by Bufferstop: password]", port: 1'
 
 
 @pytest.mark.parametrize("name", ["clientSecret", "SecretAccessKey", "dbPassword", "SECRET_KEY"])
@@ -166,11 +166,11 @@ def test_walks_json_values() -> None:
         "other": [1, 1.5, True, None],
     }
     assert redact_value(value, ALL)[0] == {
-        "db_password": "[removed by AgentShield: password]",
-        "note": "password = [removed by AgentShield: password]",
-        "url": "postgres://app:[removed by AgentShield: url_password]@db/main",
-        "card": "[removed by AgentShield: payment_card]",
-        "list": [{"[removed by AgentShield: aws_access_key]": 1}],
+        "db_password": "[removed by Bufferstop: password]",
+        "note": "password = [removed by Bufferstop: password]",
+        "url": "postgres://app:[removed by Bufferstop: url_password]@db/main",
+        "card": "[removed by Bufferstop: payment_card]",
+        "list": [{"[removed by Bufferstop: aws_access_key]": 1}],
         "other": [1, 1.5, True, None],
     }
 
@@ -181,7 +181,8 @@ def test_only_looks_for_the_given_kinds() -> None:
 
 @pytest.mark.parametrize(
     "piece",
-    ["a", "1", "4 ", "4-", "-----BEGIN PRIVATE KEY-----", "eyJaaaaaaaaaaaa.", "password=", "password='", "api_key: \\\"", "3111 111111 ", "a@",
+    ["a", "1", "4 ", "4-", "-----BEGIN PRIVATE KEY-----", "eyJaaaaaaaaaaaa.", "password=",
+     "password='", "api_key: \\\"", "3111 111111 ", "a@",
      "ab://x:", "sk-a", "+1 (", "GB82 ", ".a", "é"],
 )  # fmt: skip
 def test_hostile_text_is_scanned_in_linear_time(piece: str) -> None:

@@ -12,8 +12,8 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from agentshield.models import Action, ToolCall
-from agentshield.policy import Policy, PolicyEngine, load_policy
+from bufferstop.models import Action, ToolCall
+from bufferstop.policy import Policy, PolicyEngine, load_policy
 
 HERE = Path(__file__).resolve().parent
 

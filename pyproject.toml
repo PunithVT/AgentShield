@@ -1,5 +1,5 @@
 [project]
-name = "agentshield"
+name = "bufferstop"
 version = "0.1.0"
 description = "A security gateway between AI agents and their MCP tools"
 readme = "README.md"
@@ -20,8 +20,8 @@ dependencies = [
 ]
 
 [project.scripts]
-agentshield = "agentshield.main:main"
-agentshield-api = "agentshield.api.main:main"
+bufferstop = "bufferstop.main:main"
+bufferstop-api = "bufferstop.api.main:main"
 
 [dependency-groups]
 dev = ["mypy", "pytest", "ruff", "types-PyYAML"]
@@ -31,7 +31,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/agentshield"]
+packages = ["src/bufferstop"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

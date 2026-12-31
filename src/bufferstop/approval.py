@@ -1,4 +1,4 @@
-"""Asks a person to approve a tool call through the AgentShield API."""
+"""Asks a person to approve a tool call through the Bufferstop API."""
 
 import asyncio
 import logging
@@ -9,9 +9,9 @@ from uuid import UUID
 import anyio
 from pydantic import BaseModel, ValidationError
 
-from agentshield.api_client import ApiClient, ApiError, ApiUnavailableError
-from agentshield.models import Decision, ToolCall
-from agentshield.text import clean, display_arguments
+from bufferstop.api_client import ApiClient, ApiError, ApiUnavailableError
+from bufferstop.models import Decision, ToolCall
+from bufferstop.text import clean, display_arguments
 
 logger = logging.getLogger(__name__)
 

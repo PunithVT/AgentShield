@@ -15,10 +15,10 @@ from conftest import GATEWAY, OPERATOR, ROOT, Clock, migrate
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
-from agentshield.api import Settings, create_app
-from agentshield.api.database import connect, has_tables, overwrite_erased_data
-from agentshield.api.settings import DATABASE_URL
-from agentshield.tokens import ConfigError
+from bufferstop.api import Settings, create_app
+from bufferstop.api.database import connect, has_tables, overwrite_erased_data
+from bufferstop.api.settings import DATABASE_URL
+from bufferstop.tokens import ConfigError
 
 AS_GATEWAY = {"Authorization": f"Bearer {GATEWAY}"}
 AS_OPERATOR = {"Authorization": f"Bearer {OPERATOR}"}

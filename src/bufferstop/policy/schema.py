@@ -9,9 +9,9 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from agentshield.detectors import Category
-from agentshield.detectors.scan import PERSONAL_KINDS
-from agentshield.models import Action, Label
+from bufferstop.detectors import Category
+from bufferstop.detectors.scan import PERSONAL_KINDS
+from bufferstop.models import Action, Label
 
 
 class PolicyError(Exception):

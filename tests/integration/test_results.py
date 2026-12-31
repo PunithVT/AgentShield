@@ -17,9 +17,9 @@ from mcp.types import (
     TextResourceContents,
 )
 
-from agentshield.models import Decision, Label, ToolCall
-from agentshield.policy import Policy, PolicyEngine
-from agentshield.proxy import create_proxy
+from bufferstop.models import Decision, Label, ToolCall
+from bufferstop.policy import Policy, PolicyEngine
+from bufferstop.proxy import create_proxy
 
 KEY = "AKIAIOSFODNN7EXAMPLE"
 CARD = "4111 1111 1111 1111"
@@ -179,7 +179,7 @@ def test_failures_do_not_repeat_what_the_tool_said(caplog: pytest.LogCaptureFixt
                 assert KEY not in str(caught.value)
 
     asyncio.run(asyncio.wait_for(go(), 10))
-    ours = [record for record in caplog.records if record.name.startswith("agentshield")]
+    ours = [record for record in caplog.records if record.name.startswith("bufferstop")]
     assert len(ours) == 2 and all(KEY not in record.getMessage() for record in ours)
     assert all(record.exc_info is None for record in ours)
 

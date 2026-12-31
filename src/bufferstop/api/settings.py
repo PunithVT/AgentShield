@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from agentshield.tokens import (
+from bufferstop.tokens import (
     GATEWAY_TOKEN,
     OPERATOR_TOKEN,
     ConfigError,
@@ -11,8 +11,8 @@ from agentshield.tokens import (
     read_token,
 )
 
-DATABASE_URL = "AGENTSHIELD_DATABASE_URL"
-DEFAULT_DATABASE_URL = "sqlite:///agentshield.db"
+DATABASE_URL = "BUFFERSTOP_DATABASE_URL"
+DEFAULT_DATABASE_URL = "sqlite:///bufferstop.db"
 
 
 @dataclass(frozen=True)

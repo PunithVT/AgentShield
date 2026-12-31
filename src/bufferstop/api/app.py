@@ -16,8 +16,8 @@ from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from agentshield.api.database import connect
-from agentshield.api.schemas import (
+from bufferstop.api.database import connect
+from bufferstop.api.schemas import (
     Approval,
     ApprovalList,
     ApprovalState,
@@ -28,8 +28,8 @@ from agentshield.api.schemas import (
     NewDecision,
     NewEvent,
 )
-from agentshield.api.settings import Settings
-from agentshield.api.store import (
+from bufferstop.api.settings import Settings
+from bufferstop.api.store import (
     MAX_PENDING_PER_SESSION,
     NotFoundError,
     NotPendingError,
@@ -37,10 +37,10 @@ from agentshield.api.store import (
     TooManyPendingError,
     utc_now,
 )
-from agentshield.approval import ApprovalStatus
-from agentshield.models import Action
+from bufferstop.approval import ApprovalStatus
+from bufferstop.models import Action
 
-# src/agentshield/api/app.py is three folders below the root of a source checkout.
+# src/bufferstop/api/app.py is three folders below the root of a source checkout.
 FRONTEND = Path(__file__).resolve().parents[3] / "frontend/dist"
 MAX_ID = 2**63 - 1
 
@@ -61,7 +61,7 @@ def create_app(
 ) -> FastAPI:
     engine = connect(settings.database_url)
     store = Store(engine, clock)
-    app = FastAPI(title="AgentShield", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="Bufferstop", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.engine = engine
     app.add_middleware(_SecurityHeaders)
     app.add_exception_handler(RequestValidationError, _invalid_request)

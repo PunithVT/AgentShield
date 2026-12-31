@@ -11,14 +11,14 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, make_url
 
-from agentshield.api import Settings, create_app
-from agentshield.api.database import Base, connect
-from agentshield.api.settings import DATABASE_URL
+from bufferstop.api import Settings, create_app
+from bufferstop.api.database import Base, connect
+from bufferstop.api.settings import DATABASE_URL
 
 ROOT = Path(__file__).parents[1]
 GATEWAY = "gateway-token-for-tests-0123456789"
 OPERATOR = "operator-token-for-tests-0123456789"
-POSTGRES_URL = os.environ.get("AGENTSHIELD_TEST_DATABASE_URL")
+POSTGRES_URL = os.environ.get("BUFFERSTOP_TEST_DATABASE_URL")
 
 
 class Clock:

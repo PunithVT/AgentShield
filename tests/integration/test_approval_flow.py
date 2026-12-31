@@ -18,13 +18,13 @@ from conftest import GATEWAY, OPERATOR, ROOT, Clock, migrate
 from mcp import Client, StdioServerParameters
 from mcp.server.mcpserver import MCPServer
 
-from agentshield.api import Settings, create_app
-from agentshield.api_client import ApiClient
-from agentshield.approval import ApiApprover, ApprovalStatus
-from agentshield.audit import ApiAuditLog
-from agentshield.models import Action, Decision, Label, ToolCall
-from agentshield.policy import Policy, PolicyEngine
-from agentshield.proxy import create_proxy
+from bufferstop.api import Settings, create_app
+from bufferstop.api_client import ApiClient
+from bufferstop.approval import ApiApprover, ApprovalStatus
+from bufferstop.audit import ApiAuditLog
+from bufferstop.models import Action, Decision, Label, ToolCall
+from bufferstop.policy import Policy, PolicyEngine
+from bufferstop.proxy import create_proxy
 
 SESSION = "session-1"
 TOOLS: dict[str, Any] = {
@@ -177,7 +177,7 @@ def test_approval_is_void_when_the_session_changed(play: Any, flow: str, rule: s
         await world.call("web")
         await world.call("crm")
         await world.operator.decide(item["id"], "approve")
-        assert "Blocked by AgentShield" in await waiting
+        assert "Blocked by Bufferstop" in await waiting
         assert "email" not in world.ran
         assert (await world.operator.events())[-1] == ("email", "deny", rule)
 
@@ -348,7 +348,7 @@ def test_bad_api_answers_block_the_call(created: Answer, polled: Answer | None) 
             proxy = create_proxy(upstream, make_engine(), ApiAuditLog(api, SESSION), approver)
             async with Client(proxy) as agent:
                 text = await World(agent, Operator(None), ran).call("refund")
-                assert "Blocked by AgentShield" in text and GATEWAY not in text
+                assert "Blocked by Bufferstop" in text and GATEWAY not in text
         assert ran == []
 
     asyncio.run(asyncio.wait_for(go(), 10))
@@ -406,11 +406,11 @@ def test_real_processes(tmp_path: Path) -> None:
         port = free.getsockname()[1]
     url = f"http://127.0.0.1:{port}"
     env = os.environ | {
-        "AGENTSHIELD_DATABASE_URL": f"sqlite:///{tmp_path / 'real.db'}",
-        "AGENTSHIELD_GATEWAY_TOKEN": GATEWAY,
-        "AGENTSHIELD_OPERATOR_TOKEN": OPERATOR,
+        "BUFFERSTOP_DATABASE_URL": f"sqlite:///{tmp_path / 'real.db'}",
+        "BUFFERSTOP_GATEWAY_TOKEN": GATEWAY,
+        "BUFFERSTOP_OPERATOR_TOKEN": OPERATOR,
     }
-    migrate(env["AGENTSHIELD_DATABASE_URL"])
+    migrate(env["BUFFERSTOP_DATABASE_URL"])
     tool_server = tmp_path / "tools.py"
     tool_server.write_text(
         "import os\n"
@@ -427,7 +427,7 @@ def test_real_processes(tmp_path: Path) -> None:
 
     async def go() -> None:
         parameters = StdioServerParameters(
-            command=str(bin_dir / "agentshield"), args=gateway, env=env
+            command=str(bin_dir / "bufferstop"), args=gateway, env=env
         )
         headers = {"Authorization": f"Bearer {OPERATOR}"}
         async with (
@@ -442,12 +442,12 @@ def test_real_processes(tmp_path: Path) -> None:
             decision = {"decision": "approve"}
             await operator.post(f"/api/approvals/{items[0]['id']}/decision", json=decision)
             text = (await waiting).content[0].text
-            assert text.startswith("env: ") and "AGENTSHIELD" not in text
+            assert text.startswith("env: ") and "BUFFERSTOP" not in text
 
     log = tmp_path / "api.log"
     with log.open("wb") as output:
         server = subprocess.Popen(  # noqa: S603
-            [bin_dir / "agentshield-api", "--port", str(port)],
+            [bin_dir / "bufferstop-api", "--port", str(port)],
             env=env,
             cwd=tmp_path,
             stdout=output,

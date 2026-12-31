@@ -8,9 +8,9 @@ from collections.abc import Collection
 from enum import StrEnum
 from typing import Any
 
-from agentshield.detectors.fold import fold
-from agentshield.detectors.personal_data import PERSONAL_DATA
-from agentshield.detectors.secrets import (
+from bufferstop.detectors.fold import fold
+from bufferstop.detectors.personal_data import PERSONAL_DATA
+from bufferstop.detectors.secrets import (
     SECRETS,
     assigned_secrets,
     is_secret_name,
@@ -101,4 +101,4 @@ def _spans(text: str, kinds: Collection[str]) -> list[tuple[int, int, str]]:
 
 
 def _marker(kind: str) -> str:
-    return f"[removed by AgentShield: {kind}]"
+    return f"[removed by Bufferstop: {kind}]"

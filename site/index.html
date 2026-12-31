@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AgentShield: a security gateway for AI agents</title>
-<meta name="description" content="AgentShield sits between AI agents and their tools. It does not rely on spotting every attack. It blocks the dangerous action itself.">
+<title>Bufferstop: a security gateway for AI agents</title>
+<meta name="description" content="Bufferstop sits between AI agents and their tools. It does not rely on spotting every attack. It blocks the dangerous action itself.">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/overpass-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
@@ -13,11 +13,11 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top wrap">
-  <a class="name" href="#main"><img src="icon.svg" alt="" width="28" height="28">AgentShield</a>
+  <a class="name" href="#main"><img src="icon.svg" alt="" width="28" height="28">Bufferstop</a>
   <nav aria-label="Main">
     <a href="#how">How it works</a>
     <a href="#results">Results</a>
-    <a href="https://github.com/PunithVT/AgentShield">GitHub</a>
+    <a href="https://github.com/PunithVT/bufferstop">GitHub</a>
   </nav>
 </header>
 
@@ -26,10 +26,10 @@
   <div class="wrap hero-grid">
     <div class="pitch">
       <h1>Assume the prompt injection works. Stop the damage anyway.</h1>
-      <p class="lead">AgentShield sits between AI agents and their tools. It does not rely on spotting every attack. It blocks the dangerous action itself.</p>
+      <p class="lead">Bufferstop sits between AI agents and their tools. It does not rely on spotting every attack. It blocks the dangerous action itself.</p>
       <p class="actions">
         <a class="button" href="#try">Run the demo</a>
-        <a href="https://github.com/PunithVT/AgentShield">Read the source</a>
+        <a href="https://github.com/PunithVT/bufferstop">Read the source</a>
       </p>
     </div>
     <div class="panel" id="panel" data-untrusted="true" data-private="true">
@@ -64,11 +64,11 @@
   <div class="why-grid">
     <blockquote>
       <p>Researchers bypassed 12 recent defenses against jailbreaks and prompt injection, with attack success above 90% for most. The majority had originally reported near-zero attack success.</p>
-      <footer>Summary of <a href="https://arxiv.org/abs/2510.09023">The Attacker Moves Second</a>, Nasr, Carlini, Sitawarin et al., October 2025. The paper did not test AgentShield.</footer>
+      <footer>Summary of <a href="https://arxiv.org/abs/2510.09023">The Attacker Moves Second</a>, Nasr, Carlini, Sitawarin et al., October 2025. The paper did not test Bufferstop.</footer>
     </blockquote>
-    <div class="scroll" tabindex="0" role="region" aria-label="Detection compared with AgentShield">
+    <div class="scroll" tabindex="0" role="region" aria-label="Detection compared with Bufferstop">
     <table>
-      <thead><tr><th scope="col">Detection only</th><th scope="col">AgentShield</th></tr></thead>
+      <thead><tr><th scope="col">Detection only</th><th scope="col">Bufferstop</th></tr></thead>
       <tbody>
         <tr><td>Asks “does this text look like an attack?”</td><td>Asks “is this action allowed, given what the session has touched?”</td></tr>
         <tr><td>A missed attack can reach the tools</td><td>A missed attack still faces the tool policy</td></tr>
@@ -83,8 +83,8 @@
   <div class="wrap">
     <h2>What happens on every tool call</h2>
     <ol class="line">
-      <li><h3>The agent asks</h3><p>It wants to use a tool, such as sending an email. The request goes to AgentShield, not to the tool.</p></li>
-      <li><h3>Is this tool allowed?</h3><p>AgentShield checks your policy file. A tool that is not listed is blocked.</p></li>
+      <li><h3>The agent asks</h3><p>It wants to use a tool, such as sending an email. The request goes to Bufferstop, not to the tool.</p></li>
+      <li><h3>Is this tool allowed?</h3><p>Bufferstop checks your policy file. A tool that is not listed is blocked.</p></li>
       <li><h3>Is it safe right now?</h3><p>If the session has touched untrusted content and private data, sending anything out is blocked.</p></li>
       <li><h3>Write it down</h3><p>The decision goes into the audit log. If it cannot be logged, the call is blocked.</p></li>
       <li><h3>Run or stop</h3><p>An allowed call goes to the real tool. A blocked call never reaches it.</p></li>
@@ -109,18 +109,18 @@
     <div><h3>What it missed</h3><ul><li>Phishing that contains no private data</li><li>A malicious request from the user</li><li>A tool given the wrong label in the policy</li></ul></div>
     <div><h3>What it blocked by mistake</h3><ul><li>Replying to an inbox message</li><li>Emailing a customer after web research</li></ul></div>
   </div>
-  <p><a href="https://github.com/PunithVT/AgentShield/blob/main/docs/evaluation.md">See the full evaluation</a></p>
+  <p><a href="https://github.com/PunithVT/bufferstop/blob/main/docs/evaluation.md">See the full evaluation</a></p>
 </section>
 
 <section class="try" id="try">
   <div class="wrap try-grid">
     <div>
       <h2>See the attack fail</h2>
-      <p>A poisoned document tells an agent to email out a customer record. The demo runs it twice, without and with AgentShield. You need Python 3.12 and uv. No API key is needed, and all data is fake.</p>
-      <p>AgentShield is in early development and is not ready for production.</p>
+      <p>A poisoned document tells an agent to email out a customer record. The demo runs it twice, without and with Bufferstop. You need Python 3.12 and uv. No API key is needed, and all data is fake.</p>
+      <p>Bufferstop is in early development and is not ready for production.</p>
     </div>
-    <pre tabindex="0" aria-label="Commands to run the demo"><code>git clone https://github.com/PunithVT/AgentShield.git
-cd AgentShield
+    <pre tabindex="0" aria-label="Commands to run the demo"><code>git clone https://github.com/PunithVT/bufferstop.git
+cd bufferstop
 uv sync
 uv run python examples/poisoned_document.py</code></pre>
   </div>
@@ -128,8 +128,8 @@ uv run python examples/poisoned_document.py</code></pre>
 </main>
 
 <footer class="wrap foot">
-  <p>AgentShield relies on correct tool labels, and on the agent having no other route to its tools.</p>
-  <p><a href="https://github.com/PunithVT/AgentShield">GitHub</a></p>
+  <p>Bufferstop relies on correct tool labels, and on the agent having no other route to its tools.</p>
+  <p><a href="https://github.com/PunithVT/bufferstop">GitHub</a></p>
 </footer>
 </body>
 </html>

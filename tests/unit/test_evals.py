@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from agentshield.policy import load_policy
+from bufferstop.policy import load_policy
 
 EVALS = Path(__file__).parents[2] / "evals"
 spec = importlib.util.spec_from_file_location("evals_run", EVALS / "run.py")

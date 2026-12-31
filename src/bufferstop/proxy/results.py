@@ -4,9 +4,9 @@ from typing import Any
 
 from mcp.types import CallToolResult
 
-from agentshield.detectors import find_in_value, redact_value
-from agentshield.models import Action, Decision
-from agentshield.policy import PolicyEngine, ResultAction
+from bufferstop.detectors import find_in_value, redact_value
+from bufferstop.models import Action, Decision
+from bufferstop.policy import PolicyEngine, ResultAction
 
 
 def check_result(

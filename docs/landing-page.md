@@ -7,7 +7,7 @@ then the page.
 
 **Headline:** Assume the prompt injection works. Stop the damage anyway.
 
-**Subheading:** AgentShield sits between AI agents and their tools. It does not rely
+**Subheading:** Bufferstop sits between AI agents and their tools. It does not rely
 on spotting every attack. It blocks the dangerous action itself.
 
 ## Why detection alone is not enough
@@ -20,9 +20,9 @@ Source: Nasr, Carlini, Sitawarin et al., [The Attacker Moves Second](https://arx
 October 2025. Checked against the abstract on 2026-12-31. Always show the source link
 beside the numbers.
 
-## How AgentShield is different from detection-only tools
+## How Bufferstop is different from detection-only tools
 
-| Detection only | AgentShield |
+| Detection only | Bufferstop |
 | --- | --- |
 | Asks "does this text look like an attack?" | Asks "is this action allowed, given what the session has touched?" |
 | A missed attack can reach the tools | A missed attack still faces the tool policy |
@@ -31,7 +31,7 @@ beside the numbers.
 ## Proof we can show today
 
 - **Demo:** `uv run python examples/poisoned_document.py` runs the same scripted attack
-  with and without AgentShield. The email is sent without it and blocked with it.
+  with and without Bufferstop. The email is sent without it and blocked with it.
 - **Test:** `test_poisoned_document_cannot_exfiltrate` checks this through the real gateway.
 - **Our own scenarios:** adding the data-flow rule raised blocked attacks from 5 to 11 of 14,
   while completed legitimate tasks fell from 8 to 6 of 8. Show both numbers, say that we wrote
@@ -41,7 +41,7 @@ beside the numbers.
 
 - **"Better than" a named product.** We have not tested any. Pipelock, for example, also
   tracks risky data across a session.
-- **That the paper tested AgentShield, or proves it works.** It did neither.
+- **That the paper tested Bufferstop, or proves it works.** It did neither.
 - **"Stops all prompt injection" or "unbreakable".** The rules depend on correct tool labels
   and on the agent having no other route to its tools. See the limits in the README.
 - **A general block rate, such as "blocks 79% of attacks".** Our 14 attacks are a small set
@@ -49,6 +49,6 @@ beside the numbers.
 
 ## Evidence to collect for a real comparison
 
-1. Run the same attacks and legitimate tasks through AgentShield and other open-source tools.
+1. Run the same attacks and legitimate tasks through Bufferstop and other open-source tools.
 2. Include attacks written specifically to get around our rules.
 3. Publish versions, settings, block rate, false positives, added latency and misses.

@@ -3,10 +3,10 @@
 import re
 from typing import Any
 
-from agentshield.detectors import Category, find_in_value
-from agentshield.detectors.scan import SECRET_KINDS
-from agentshield.models import Action, Decision, Label, ToolCall
-from agentshield.policy.schema import Policy, ResultAction, ToolRule
+from bufferstop.detectors import Category, find_in_value
+from bufferstop.detectors.scan import SECRET_KINDS
+from bufferstop.models import Action, Decision, Label, ToolCall
+from bufferstop.policy.schema import Policy, ResultAction, ToolRule
 
 
 class PolicyEngine:

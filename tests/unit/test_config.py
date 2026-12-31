@@ -2,11 +2,11 @@ from pathlib import Path
 
 import pytest
 
-from agentshield import main as gateway
-from agentshield.api import Settings
-from agentshield.api import main as server
-from agentshield.api_client import ApiClient
-from agentshield.tokens import ConfigError
+from bufferstop import main as gateway
+from bufferstop.api import Settings
+from bufferstop.api import main as server
+from bufferstop.api_client import ApiClient
+from bufferstop.tokens import ConfigError
 
 A, B = "a-hidden-value-" * 3, "b-hidden-value-" * 3
 
@@ -23,11 +23,11 @@ def test_api_refuses_to_start_with_bad_tokens(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("AGENTSHIELD_GATEWAY_TOKEN", first)
-    monkeypatch.setenv("AGENTSHIELD_OPERATOR_TOKEN", second)
+    monkeypatch.setenv("BUFFERSTOP_GATEWAY_TOKEN", first)
+    monkeypatch.setenv("BUFFERSTOP_OPERATOR_TOKEN", second)
     assert server.main([]) == 2
     error = capsys.readouterr().err
-    assert error.startswith("agentshield-api: AGENTSHIELD_")
+    assert error.startswith("bufferstop-api: BUFFERSTOP_")
     assert "hidden-value" not in error
 
 
@@ -35,9 +35,9 @@ def test_api_refuses_to_start_without_tables(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("AGENTSHIELD_DATABASE_URL", raising=False)
-    monkeypatch.setenv("AGENTSHIELD_GATEWAY_TOKEN", A)
-    monkeypatch.setenv("AGENTSHIELD_OPERATOR_TOKEN", B)
+    monkeypatch.delenv("BUFFERSTOP_DATABASE_URL", raising=False)
+    monkeypatch.setenv("BUFFERSTOP_GATEWAY_TOKEN", A)
+    monkeypatch.setenv("BUFFERSTOP_OPERATOR_TOKEN", B)
     assert server.main([]) == 2
     assert "uv run alembic upgrade head" in capsys.readouterr().err
 
@@ -73,12 +73,12 @@ def test_unsafe_api_urls_are_refused(url: str) -> None:
         ["--approval-timeout", "4"],
         ["--approval-timeout", "3601"],
         ["--approval-timeout", "soon"],
-        ["--env", "AGENTSHIELD_GATEWAY_TOKEN"],
+        ["--env", "BUFFERSTOP_GATEWAY_TOKEN"],
         ["--api-url", "http://127.0.0.1:1", "--audit-log", "x.jsonl"],
     ],
 )
 def test_gateway_refuses_bad_options(options: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("AGENTSHIELD_GATEWAY_TOKEN", A)
+    monkeypatch.setenv("BUFFERSTOP_GATEWAY_TOKEN", A)
     with pytest.raises(SystemExit):
         gateway.main(["--policy", "policies/default.yaml", *options, "--", "true"])
 
@@ -92,7 +92,7 @@ def test_api_refuses_a_bad_port() -> None:
 def test_gateway_needs_a_token_for_the_api(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.delenv("AGENTSHIELD_GATEWAY_TOKEN", raising=False)
+    monkeypatch.delenv("BUFFERSTOP_GATEWAY_TOKEN", raising=False)
     policy = str(Path(__file__).parents[2] / "policies/default.yaml")
     assert gateway.main(["--policy", policy, "--api-url", "http://127.0.0.1:1", "--", "true"]) == 2
-    assert "AGENTSHIELD_GATEWAY_TOKEN is not set" in capsys.readouterr().err
+    assert "BUFFERSTOP_GATEWAY_TOKEN is not set" in capsys.readouterr().err

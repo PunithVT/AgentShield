@@ -23,7 +23,7 @@ from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
 
-from agentshield.tokens import ConfigError
+from bufferstop.tokens import ConfigError
 
 
 class UtcDateTime(TypeDecorator[datetime]):
@@ -99,7 +99,7 @@ def connect(url: str) -> Engine:
         raise ConfigError("the database URL must start with postgresql:// or sqlite:///")
     sqlite = parsed.drivername == "sqlite"
     if sqlite and parsed.host:
-        raise ConfigError("a SQLite URL needs three slashes, as in sqlite:///agentshield.db")
+        raise ConfigError("a SQLite URL needs three slashes, as in sqlite:///bufferstop.db")
     if sqlite and parsed.database and parsed.database != ":memory:":
         try:
             # Created here so that only the owner can read it.

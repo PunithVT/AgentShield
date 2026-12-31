@@ -21,11 +21,11 @@ from mcp.types import (
     TextContent,
 )
 
-from agentshield.approval import ApprovalError, ApprovalStatus, Approver
-from agentshield.audit import AuditLog
-from agentshield.models import Action, Decision, ToolCall
-from agentshield.policy import PolicyEngine
-from agentshield.proxy.results import check_result
+from bufferstop.approval import ApprovalError, ApprovalStatus, Approver
+from bufferstop.audit import AuditLog
+from bufferstop.models import Action, Decision, ToolCall
+from bufferstop.policy import PolicyEngine
+from bufferstop.proxy.results import check_result
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +97,7 @@ def create_proxy(
             return _blocked(decision.reason)
         return result
 
-    return Server("agentshield", on_list_tools=list_tools, on_call_tool=call_tool)
+    return Server("bufferstop", on_list_tools=list_tools, on_call_tool=call_tool)
 
 
 async def _authorize(
@@ -167,7 +167,7 @@ def _log_failure(what: str, exc: Exception) -> None:
 
 
 def _blocked(reason: str) -> CallToolResult:
-    return _error(f"Blocked by AgentShield. {reason}")
+    return _error(f"Blocked by Bufferstop. {reason}")
 
 
 def _error(text: str) -> CallToolResult:

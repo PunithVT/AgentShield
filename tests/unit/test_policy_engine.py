@@ -2,8 +2,8 @@ from typing import Any
 
 import pytest
 
-from agentshield.models import Action, ToolCall
-from agentshield.policy import Policy, PolicyEngine
+from bufferstop.models import Action, ToolCall
+from bufferstop.policy import Policy, PolicyEngine
 
 
 def make_engine(flow: str = "deny") -> PolicyEngine:

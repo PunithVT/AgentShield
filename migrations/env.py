@@ -1,13 +1,13 @@
-"""Runs migrations on the database in AGENTSHIELD_DATABASE_URL."""
+"""Runs migrations on the database in BUFFERSTOP_DATABASE_URL."""
 
 import os
 
 from alembic import context
 from alembic.util import CommandError
 
-from agentshield.api.database import Base, connect
-from agentshield.api.settings import read_database_url
-from agentshield.tokens import ConfigError
+from bufferstop.api.database import Base, connect
+from bufferstop.api.settings import read_database_url
+from bufferstop.tokens import ConfigError
 
 if context.is_offline_mode():
     raise CommandError("offline mode is not supported")

@@ -1,4 +1,4 @@
-"""Command line: agentshield --policy policy.yaml -- <tool server command>"""
+"""Command line: bufferstop --policy policy.yaml -- <tool server command>"""
 
 import argparse
 import asyncio
@@ -11,19 +11,19 @@ from uuid import uuid4
 from mcp import Client, StdioServerParameters
 from mcp.server.stdio import stdio_server
 
-from agentshield.api_client import ApiClient
-from agentshield.approval import MAX_TIMEOUT, MIN_TIMEOUT, ApiApprover, Approver
-from agentshield.audit import ApiAuditLog, AuditLog, JsonlAuditLog
-from agentshield.policy import Policy, PolicyEngine, PolicyError, load_policy
-from agentshield.proxy import create_proxy
-from agentshield.tokens import GATEWAY_TOKEN, ConfigError, read_token
+from bufferstop.api_client import ApiClient
+from bufferstop.approval import MAX_TIMEOUT, MIN_TIMEOUT, ApiApprover, Approver
+from bufferstop.audit import ApiAuditLog, AuditLog, JsonlAuditLog
+from bufferstop.policy import Policy, PolicyEngine, PolicyError, load_policy
+from bufferstop.proxy import create_proxy
+from bufferstop.tokens import GATEWAY_TOKEN, ConfigError, read_token
 
-DEFAULT_AUDIT_LOG = Path("agentshield-audit.jsonl")
+DEFAULT_AUDIT_LOG = Path("bufferstop-audit.jsonl")
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="agentshield", description="Run an MCP tool server behind a security policy."
+        prog="bufferstop", description="Run an MCP tool server behind a security policy."
     )
     parser.add_argument("--policy", type=Path, required=True, help="YAML policy file")
     parser.add_argument(
@@ -34,7 +34,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--api-url",
         metavar="URL",
-        help=f"send events and approvals to this AgentShield API, using {GATEWAY_TOKEN}",
+        help=f"send events and approvals to this Bufferstop API, using {GATEWAY_TOKEN}",
     )
     parser.add_argument(
         "--approval-timeout",
@@ -54,8 +54,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.api_url is not None and args.audit_log is not None:
         parser.error("use --audit-log or --api-url, not both")
-    if any(name.upper().startswith("AGENTSHIELD_") for name in args.env):
-        parser.error("AgentShield's own settings cannot be passed to the tool server")
+    if any(name.upper().startswith("BUFFERSTOP_") for name in args.env):
+        parser.error("Bufferstop's own settings cannot be passed to the tool server")
     missing = [name for name in args.env if name not in os.environ]
     if missing:
         parser.error(f"environment variables not set: {', '.join(missing)}")
@@ -115,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
                 args, policy, JsonlAuditLog(args.audit_log or DEFAULT_AUDIT_LOG, session)
             )
     except (PolicyError, ConfigError, OSError) as exc:
-        print(f"agentshield: {exc}", file=sys.stderr)
+        print(f"bufferstop: {exc}", file=sys.stderr)
         return 2
     try:
         asyncio.run(run)

@@ -1,4 +1,4 @@
-/** The operator half of the AgentShield HTTP API. */
+/** The operator half of the Bufferstop HTTP API. */
 
 export type Action = "allow" | "deny" | "require_approval";
 export type ApprovalStatus = "pending" | "approved" | "denied" | "expired" | "withdrawn";

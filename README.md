@@ -1,8 +1,8 @@
-# AgentShield
+# Bufferstop
 
 A security gateway that sits between AI agents and their tools.
 
-AgentShield assumes the model can be tricked. It enforces permissions outside
+Bufferstop assumes the model can be tricked. It enforces permissions outside
 the model, inspects data going in and out, and logs every decision.
 
 > **Status:** early development, not ready for production. The MCP proxy, YAML policy,
@@ -17,13 +17,13 @@ uv run python examples/poisoned_document.py
 ```
 
 The demo runs the same scripted attack twice. A poisoned document tells the agent to
-email out a customer record. Without AgentShield the email is sent; with it, the call
+email out a customer record. Without Bufferstop the email is sent; with it, the call
 is blocked. No LLM or API key is needed, and all data is fake.
 
 To protect your own MCP server, write a policy like [policies/default.yaml](policies/default.yaml) and run:
 
 ```bash
-uv run agentshield --policy policy.yaml -- your-server-command
+uv run bufferstop --policy policy.yaml -- your-server-command
 ```
 
 The tool server does not inherit your environment variables. Pass the ones it needs
@@ -39,14 +39,14 @@ Tools marked `require_approval` can wait for a person. You need Node 20.19 or la
    ```bash
    (cd frontend && npm ci && npm run build)
    uv run --env-file .env alembic upgrade head
-   uv run --env-file .env agentshield-api
+   uv run --env-file .env bufferstop-api
    ```
 
 3. Open http://127.0.0.1:8000 and sign in with the operator token.
-4. Start the gateway with `--api-url`. Give its environment only `AGENTSHIELD_GATEWAY_TOKEN`:
+4. Start the gateway with `--api-url`. Give its environment only `BUFFERSTOP_GATEWAY_TOKEN`:
 
    ```bash
-   uv run agentshield --policy policy.yaml --api-url http://127.0.0.1:8000 -- your-server-command
+   uv run bufferstop --policy policy.yaml --api-url http://127.0.0.1:8000 -- your-server-command
    ```
 
 The call waits up to 120 seconds (`--approval-timeout`). If nobody answers, or the API is
@@ -72,7 +72,7 @@ depend on detecting the injection.
 
 ## Secrets and personal data
 
-AgentShield also looks for known formats in tool calls and results:
+Bufferstop also looks for known formats in tool calls and results:
 
 | Found | In a tool call | In a tool result |
 | --- | --- | --- |
@@ -90,7 +90,7 @@ checked, and some harmless text will match. The data-flow rule does not depend o
 ```mermaid
 flowchart LR
     U[User input] -->|1. inspect input| A[AI agent]
-    A -->|2. check tool call| G[AgentShield gateway]
+    A -->|2. check tool call| G[Bufferstop gateway]
     G -->|allowed calls only| T[MCP tool servers]
     T -->|3. inspect tool result| G
     G --> A
@@ -135,8 +135,8 @@ Redis and OpenTelemetry are left out until there is a clear need.
 ## File structure
 
 ```text
-AgentShield/
-├── src/agentshield/
+bufferstop/
+├── src/bufferstop/
 │   ├── main.py            # Command line
 │   ├── models.py          # Shared types: Action, Label, ToolCall, Decision
 │   ├── policy/            # YAML format and decision engine

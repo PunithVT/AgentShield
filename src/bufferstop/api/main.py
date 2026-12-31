@@ -1,4 +1,4 @@
-"""Command line: agentshield-api [--host HOST] [--port PORT]"""
+"""Command line: bufferstop-api [--host HOST] [--port PORT]"""
 
 import argparse
 import os
@@ -7,10 +7,10 @@ import sys
 import uvicorn
 from sqlalchemy.exc import SQLAlchemyError
 
-from agentshield.api.app import create_app
-from agentshield.api.database import has_tables
-from agentshield.api.settings import DATABASE_URL, Settings
-from agentshield.tokens import ConfigError
+from bufferstop.api.app import create_app
+from bufferstop.api.database import has_tables
+from bufferstop.api.settings import DATABASE_URL, Settings
+from bufferstop.tokens import ConfigError
 
 
 def _port(value: str) -> int:
@@ -22,7 +22,7 @@ def _port(value: str) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="agentshield-api", description="Run the AgentShield API and web page."
+        prog="bufferstop-api", description="Run the Bufferstop API and web page."
     )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=_port, default=8000)
@@ -32,13 +32,13 @@ def main(argv: list[str] | None = None) -> int:
         if not has_tables(app.state.engine):
             raise ConfigError(
                 'the database has no tables; run "uv run alembic upgrade head" '
-                "in a source checkout of AgentShield"
+                "in a source checkout of Bufferstop"
             )
     except ConfigError as exc:
-        print(f"agentshield-api: {exc}", file=sys.stderr)
+        print(f"bufferstop-api: {exc}", file=sys.stderr)
         return 2
     except SQLAlchemyError:
-        print(f"agentshield-api: cannot use the database in {DATABASE_URL}", file=sys.stderr)
+        print(f"bufferstop-api: cannot use the database in {DATABASE_URL}", file=sys.stderr)
         return 2
     # Nothing here uses the client address, so forwarded headers are not trusted.
     uvicorn.run(app, host=args.host, port=args.port, proxy_headers=False, server_header=False)

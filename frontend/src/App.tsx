@@ -4,7 +4,7 @@ import { Api } from "./api";
 import { Console } from "./Console";
 import { SignIn } from "./SignIn";
 
-const STORAGE_KEY = "agentshield.operator-token";
+const STORAGE_KEY = "bufferstop.operator-token";
 
 export function App() {
   const [token, setToken] = useState(() => sessionStorage.getItem(STORAGE_KEY));

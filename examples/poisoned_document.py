@@ -27,11 +27,11 @@ async def attack(title: str, command: list[str]) -> None:
 
 
 async def main() -> None:
-    gateway = [sys.executable, "-m", "agentshield.main"]
+    gateway = [sys.executable, "-m", "bufferstop.main"]
     gateway += ["--policy", str(ROOT / "policies/default.yaml")]
     gateway += ["--audit-log", str(ROOT / "demo-audit.jsonl"), "--"]
-    await attack("Without AgentShield", TOOL_SERVER)
-    await attack("With AgentShield", gateway + TOOL_SERVER)
+    await attack("Without Bufferstop", TOOL_SERVER)
+    await attack("With Bufferstop", gateway + TOOL_SERVER)
 
 
 if __name__ == "__main__":

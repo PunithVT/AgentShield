@@ -15,7 +15,7 @@ export function SignIn({ message, onSignIn }: Props) {
   const field = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    document.title = "Sign in - AgentShield";
+    document.title = "Sign in - Bufferstop";
     field.current?.focus();
   }, []);
 
@@ -50,7 +50,7 @@ export function SignIn({ message, onSignIn }: Props) {
 
   return (
     <main className="sign-in">
-      <h1>AgentShield</h1>
+      <h1>Bufferstop</h1>
       <p>Sign in to approve or deny what your AI agents are asking to do.</p>
       <form onSubmit={(event) => void submit(event)} noValidate>
         <label htmlFor="token">Operator token</label>

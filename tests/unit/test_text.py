@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from agentshield.text import clean, clean_names, display_arguments
+from bufferstop.text import clean, clean_names, display_arguments
 
 
 def test_arguments_stay_readable() -> None:

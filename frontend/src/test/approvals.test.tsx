@@ -9,7 +9,7 @@ let server: FakeServer;
 beforeEach(() => {
   vi.useFakeTimers();
   server = new FakeServer();
-  sessionStorage.setItem("agentshield.operator-token", TOKEN);
+  sessionStorage.setItem("bufferstop.operator-token", TOKEN);
 });
 
 /** Advances in small steps, because React only renders when each `act` ends. */
@@ -40,7 +40,7 @@ test.each([
 ])("%s sends the decision once and shows the result in place", async (button, decision, result) => {
   server.approvals = [approval("a"), approval("b")];
   await open();
-  expect(document.title).toBe("(2) AgentShield");
+  expect(document.title).toBe("(2) Bufferstop");
   expect(document.body).toHaveFocus();
 
   let release = (): void => undefined;
@@ -64,7 +64,7 @@ test.each([
   ]);
   expect(within(request("tool_a")).getByText(result).closest("p")).toHaveFocus();
   expect(within(request("tool_a")).queryByRole("button")).toBeNull();
-  expect(document.title).toBe("(1) AgentShield");
+  expect(document.title).toBe("(1) Bufferstop");
 
   // It stays above the next request, so that request's buttons do not move.
   await pass(4_000);
@@ -127,7 +127,7 @@ test("counts down, then removes the buttons at expiry", async () => {
   await pass(5_000);
   expect(request("tool_a")).toHaveTextContent("Expired without a decision");
   expect(within(request("tool_a")).queryByRole("button")).toBeNull();
-  expect(document.title).toBe("AgentShield");
+  expect(document.title).toBe("Bufferstop");
 
   // The server may keep listing it for a moment. It must not come back.
   fireEvent.click(screen.getByRole("button", { name: "Clear 1 finished" }));

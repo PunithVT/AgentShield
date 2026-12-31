@@ -1,4 +1,4 @@
-"""HTTP client the gateway uses to reach the AgentShield API."""
+"""HTTP client the gateway uses to reach the Bufferstop API."""
 
 import asyncio
 from ipaddress import ip_address
@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx2
 
-from agentshield.tokens import GATEWAY_TOKEN, ConfigError, check_token
+from bufferstop.tokens import GATEWAY_TOKEN, ConfigError, check_token
 
 REQUEST_TIMEOUT = 10.0
 
@@ -58,17 +58,17 @@ class ApiClient:
                 response = await self._http.request(method, path, json=body)
         except (httpx2.HTTPError, TimeoutError) as exc:
             name = type(exc).__name__
-            raise ApiUnavailableError(f"AgentShield API request failed: {name}") from None
+            raise ApiUnavailableError(f"Bufferstop API request failed: {name}") from None
         if response.status_code >= 500:
-            raise ApiUnavailableError(f"AgentShield API answered with {response.status_code}")
+            raise ApiUnavailableError(f"Bufferstop API answered with {response.status_code}")
         if response.status_code != expected:
-            raise ApiError(f"AgentShield API answered with status {response.status_code}")
+            raise ApiError(f"Bufferstop API answered with status {response.status_code}")
         try:
             data = response.json()
         except ValueError:
             data = None
         if not isinstance(data, dict):
-            raise ApiError("AgentShield API answered with malformed data")
+            raise ApiError("Bufferstop API answered with malformed data")
         return data
 
 

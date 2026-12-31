@@ -8,7 +8,7 @@ benchmarked by us.
 | Project | What it does | Lesson |
 | --- | --- | --- |
 | [Pipelock](https://github.com/pipelab-org/pipelock) (Go) | Agent firewall for HTTP and MCP, with session taint and a public benchmark | The closest and most mature; data-flow rules are not unique to us |
-| [Johannes7549/AgentShield](https://github.com/Johannes7549/AgentShield) (Go) | Signed calls, policy, approvals, budgets, audit | Same name and nearly the same pitch |
+| [Johannes7549/AgentShield](https://github.com/Johannes7549/AgentShield) (Go) | Signed calls, policy, approvals, budgets, audit | Shared our first name and nearly the same pitch, so this project was renamed to Bufferstop |
 | [IBM ContextForge](https://github.com/IBM/mcp-context-forge) (Python) | Gateway and registry for MCP, A2A and APIs | Broad platform; we should stay small |
 | [Cordum](https://github.com/cordum-io/cordum) (Go) | Policy checks and approvals before risky actions | Approvals are an expected feature |
 | [mcp-airlock](https://github.com/Shalimov04/mcp-airlock) (Python) | Stateless MCP policy proxy | Targets the 2026-07-28 MCP specification |

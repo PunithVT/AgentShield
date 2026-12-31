@@ -6,9 +6,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-from agentshield.api_client import ApiClient
-from agentshield.models import Decision, Label, ToolCall
-from agentshield.text import clean, clean_names
+from bufferstop.api_client import ApiClient
+from bufferstop.models import Decision, Label, ToolCall
+from bufferstop.text import clean, clean_names
 
 
 class AuditLog(Protocol):
@@ -35,7 +35,7 @@ class JsonlAuditLog:
 
 
 class ApiAuditLog:
-    """Sends each decision to the AgentShield API, which adds the time."""
+    """Sends each decision to the Bufferstop API, which adds the time."""
 
     def __init__(self, client: ApiClient, session: str) -> None:
         self._client = client

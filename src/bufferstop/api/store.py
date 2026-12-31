@@ -7,8 +7,8 @@ from uuid import uuid4
 from sqlalchemy import Engine, func, select, update
 from sqlalchemy.orm import Session
 
-from agentshield.api.database import ApprovalRow, EventRow
-from agentshield.api.schemas import (
+from bufferstop.api.database import ApprovalRow, EventRow
+from bufferstop.api.schemas import (
     Approval,
     ApprovalState,
     Event,
@@ -16,8 +16,8 @@ from agentshield.api.schemas import (
     NewApproval,
     NewEvent,
 )
-from agentshield.approval import ApprovalStatus
-from agentshield.models import Action
+from bufferstop.approval import ApprovalStatus
+from bufferstop.models import Action
 
 MAX_PENDING_PER_SESSION = 20
 
