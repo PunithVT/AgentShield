@@ -39,6 +39,7 @@ from bufferstop.proxy.upstream import (
     Upstream,
 )
 from bufferstop.stop import StopSwitch
+from bufferstop.watch import would
 
 logger = logging.getLogger(__name__)
 
@@ -88,12 +89,16 @@ def create_proxy(
     *,
     lock: ToolLock | None = None,
     switches: Sequence[StopSwitch] = (),
+    watch: bool = False,
 ) -> Server[Any]:
     """Create a proxy for one agent session. `upstream` must already be connected.
 
     All tool servers share the engine, so what one server returned restricts calls to another.
     Without an approver, calls that need approval are blocked. Without a lock from a
     file, a tool is only compared with its first appearance in the session.
+
+    With `watch`, what the policy would do is logged and not done. Only the kill switch, the
+    limit on running calls and a failure of the gateway itself still stop a call.
     """
     if isinstance(upstream, Client):
         upstream = DirectUpstream(upstream)
@@ -114,11 +119,14 @@ def create_proxy(
             if problem is not None:
                 unlogged[tool.name] = engine.block(tool.name, problem)
         await finish(log_findings(tools))
+        if watch:
+            return tools
         return [tool for tool in tools if engine.is_visible(tool.name)]
 
     async def log_findings(tools: list[Tool]) -> None:
         for name, decision in list(unlogged.items()):
-            await audit.write(ToolCall(name=name, arguments={}), decision, engine.seen)
+            logged = would(decision) if watch else decision
+            await audit.write(ToolCall(name=name, arguments={}), logged, engine.seen)
             unlogged.pop(name, None)
         for tool in tools:
             if not engine.is_visible(tool.name):
@@ -166,8 +174,14 @@ def create_proxy(
     async def late_refusal(call: ToolCall, running: RunningCall) -> Decision | None:
         """Writing the log and connecting take time. What happened meanwhile must still count."""
         try:
+            if watch and running.counted:
+                late = engine.blocked(call.name) or engine.completed_since(running)
+                if late is not None:
+                    await finish(audit.write(call, would(late), engine.seen))
             if await _is_stopped(switches):
                 refusal: Decision | None = _STOPPED
+            elif watch:
+                refusal = None
             else:
                 refusal = engine.blocked(call.name) or engine.completed_since(running)
         except Exception as exc:
@@ -211,7 +225,7 @@ def create_proxy(
         try:
             outcome: RunningCall | str | None = await ensure_checked(call)
             if outcome is None:
-                outcome = await _authorize(call, engine, audit, approver, switches)
+                outcome = await _authorize(call, engine, audit, approver, switches, watch)
         except Exception as exc:
             _log_failure("Security check failed; denying the call", exc)
             await _log_denial(call, _CHECK_FAILED)
@@ -239,9 +253,15 @@ def create_proxy(
             if not may_still_run:
                 engine.record_end(outcome)
 
+        if not outcome.counted:
+            return result
         try:
             seen = engine.seen
-            result, decision = check_result(call.name, result, engine)
+            checked, decision = check_result(call.name, result, engine)
+            if not watch:
+                result = checked
+            elif decision is not None:
+                decision = would(decision, changed=checked is not result)
             if decision is not None:
                 await finish(audit.write(call, decision, seen))
         except Exception as exc:
@@ -266,9 +286,10 @@ async def _authorize(
     audit: AuditLog,
     approver: Approver | None,
     switches: Sequence[StopSwitch],
+    watch: bool,
 ) -> RunningCall | str:
     """Return the recorded call if it may run, or the reason it may not."""
-    decision, running = await _settle(call, engine, audit, switches, None)
+    decision, running = await _settle(call, engine, audit, switches, None, watch)
     if decision.action is Action.REQUIRE_APPROVAL:
         if approver is None:
             return f"Approval required: {decision.reason}"
@@ -292,6 +313,7 @@ async def _settle(
     audit: AuditLog,
     switches: Sequence[StopSwitch],
     approval: tuple[Decision, Decision] | None,
+    watch: bool = False,
 ) -> tuple[Decision, RunningCall | None]:
     """Decide with the session as it is now, and log the decision. Record the call if allowed.
 
@@ -306,7 +328,14 @@ async def _settle(
         decision = _STOPPED if stopped else engine.evaluate(call)
         if approval is not None:
             decision = _apply_answer(*approval, decision)
-        running = engine.record(call) if decision.action is Action.ALLOW else None
+        running = None
+        if watch and not stopped and decision.action is Action.DENY:
+            decision, running = would(decision), engine.let_through(call)
+        elif watch and not stopped:
+            # Take it that a person would approve. Otherwise later findings would be missed.
+            decision, running = would(decision), engine.record(call)
+        elif decision.action is Action.ALLOW:
+            running = engine.record(call)
         await audit.write(call, decision, seen)
         return decision, running
 
