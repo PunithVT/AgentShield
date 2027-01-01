@@ -391,7 +391,7 @@ Planned: Docker files.
 - [x] **3c. Injection classifier:** a small model for what the rules miss
 - [x] **4. Evaluation:** attack dataset with published results, including misses
 - [x] **5a. Streamable HTTP:** for tool servers and agents
-- [ ] **5b. WebSocket**
+- **5b. WebSocket: left out.** It is not a standard MCP transport, and version 2 of the MCP Python SDK removed it
 - [x] **5c. Several tool servers** behind one gateway, sharing one session
 - [x] **6a. Process sandbox** for tool servers on Linux
 - [x] **6b. Single file to install**
