@@ -401,8 +401,15 @@ def test_environment_proxy_is_not_used_for_loopback(monkeypatch: pytest.MonkeyPa
             proxy.accept()
 
 
-def test_real_processes(tmp_path: Path) -> None:
-    """The two installed commands together, including where the token does not go."""
+BIN = Path(sys.executable).parent
+COMMANDS = [([str(BIN / "bufferstop")], [str(BIN / "bufferstop-api")])]
+if PROGRAM := os.environ.get("BUFFERSTOP_TEST_PROGRAM"):  # The single file, see binary/.
+    COMMANDS.append(([PROGRAM], [PROGRAM, "api"]))
+
+
+@pytest.mark.parametrize(("gateway_command", "api_command"), COMMANDS)
+def test_real_processes(gateway_command: list[str], api_command: list[str], tmp_path: Path) -> None:
+    """The two commands together, including where the token does not go."""
     with socket.create_server(("127.0.0.1", 0)) as free:
         port = free.getsockname()[1]
     url = f"http://127.0.0.1:{port}"
@@ -411,7 +418,6 @@ def test_real_processes(tmp_path: Path) -> None:
         "BUFFERSTOP_GATEWAY_TOKEN": GATEWAY,
         "BUFFERSTOP_OPERATOR_TOKEN": OPERATOR,
     }
-    migrate(env["BUFFERSTOP_DATABASE_URL"])
     tool_server = tmp_path / "tools.py"
     tool_server.write_text(
         "import os\n"
@@ -422,14 +428,17 @@ def test_real_processes(tmp_path: Path) -> None:
         "    return 'env: ' + ' '.join(os.environ)\n"
         "server.run()\n"
     )
-    bin_dir = Path(sys.executable).parent
-    gateway = ["--policy", str(ROOT / "policies/default.yaml"), "--api-url", url]
+    gateway = [
+        *gateway_command[1:],
+        "--policy",
+        str(ROOT / "policies/default.yaml"),
+        "--api-url",
+        url,
+    ]
     gateway += ["--approval-timeout", "20", "--", sys.executable, str(tool_server)]
 
     async def go() -> None:
-        parameters = StdioServerParameters(
-            command=str(bin_dir / "bufferstop"), args=gateway, env=env
-        )
+        parameters = StdioServerParameters(command=gateway_command[0], args=gateway, env=env)
         headers = {"Authorization": f"Bearer {OPERATOR}"}
         async with (
             httpx2.AsyncClient(base_url=url, headers=headers, trust_env=False) as operator,
@@ -448,14 +457,14 @@ def test_real_processes(tmp_path: Path) -> None:
     log = tmp_path / "api.log"
     with log.open("wb") as output:
         server = subprocess.Popen(  # noqa: S603
-            [bin_dir / "bufferstop-api", "--port", str(port)],
+            [*api_command, "--migrate", "--port", str(port)],
             env=env,
             cwd=tmp_path,
             stdout=output,
             stderr=output,
         )
     try:
-        for _ in range(200):
+        for _ in range(600):
             with socket.socket() as probe:
                 if probe.connect_ex(("127.0.0.1", port)) == 0:
                     break

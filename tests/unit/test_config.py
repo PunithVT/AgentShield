@@ -39,7 +39,20 @@ def test_api_refuses_to_start_without_tables(
     monkeypatch.setenv("BUFFERSTOP_GATEWAY_TOKEN", A)
     monkeypatch.setenv("BUFFERSTOP_OPERATOR_TOKEN", B)
     assert server.main([]) == 2
-    assert "uv run alembic upgrade head" in capsys.readouterr().err
+    assert "--migrate" in capsys.readouterr().err
+
+
+def test_api_can_create_its_tables(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("BUFFERSTOP_DATABASE_URL", raising=False)
+    monkeypatch.setenv("BUFFERSTOP_GATEWAY_TOKEN", A)
+    monkeypatch.setenv("BUFFERSTOP_OPERATOR_TOKEN", B)
+    started = []
+    monkeypatch.setattr(server.uvicorn, "run", lambda app, **_: started.append(app))
+    assert server.main(["--migrate"]) == 0
+    assert server.main(["--migrate"]) == 0  # Nothing left to do.
+    assert server.main([]) == 0
+    assert len(started) == 3
 
 
 def test_settings_do_not_show_secrets() -> None:

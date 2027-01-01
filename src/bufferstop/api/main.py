@@ -1,4 +1,4 @@
-"""Command line: bufferstop-api [--host HOST] [--port PORT]"""
+"""Command line: bufferstop-api [--host HOST] [--port PORT] [--migrate]"""
 
 import argparse
 import os
@@ -8,7 +8,7 @@ import uvicorn
 from sqlalchemy.exc import SQLAlchemyError
 
 from bufferstop.api.app import create_app
-from bufferstop.api.database import has_tables
+from bufferstop.api.database import has_tables, migrate
 from bufferstop.api.settings import DATABASE_URL, Settings
 from bufferstop.tokens import ConfigError
 
@@ -26,13 +26,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=_port, default=8000)
+    parser.add_argument(
+        "--migrate", action="store_true", help="create or update the database tables first"
+    )
     args = parser.parse_args(argv)
     try:
-        app = create_app(Settings.from_env(os.environ))
+        settings = Settings.from_env(os.environ)
+        if args.migrate:
+            migrate()
+        app = create_app(settings)
         if not has_tables(app.state.engine):
             raise ConfigError(
-                'the database is empty or out of date; run "uv run alembic upgrade head" '
-                "in a source checkout of Bufferstop"
+                "the database is empty or out of date; add --migrate to create or update its tables"
             )
     except ConfigError as exc:
         print(f"bufferstop-api: {exc}", file=sys.stderr)

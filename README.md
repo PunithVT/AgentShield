@@ -55,8 +55,7 @@ Tools marked `require_approval` can wait for a person. You need Node 20.19 or la
 
    ```bash
    (cd frontend && npm ci && npm run build)
-   uv run --env-file .env alembic upgrade head
-   uv run --env-file .env bufferstop-api
+   uv run --env-file .env bufferstop-api --migrate
    ```
 
 3. Open http://127.0.0.1:8000 and sign in with the operator token.
@@ -72,6 +71,29 @@ down, it is blocked. Set your agent's own tool timeout higher than this.
 The gateway token cannot approve anything. Never give the operator token, the `.env` file or
 the database to an agent. An agent that runs as your user and can read your files could take them.
 Arguments are erased once a request is decided, expires or is withdrawn.
+
+## Build a single file
+
+One program can hold both commands, the web page and Python itself. The computer that runs it needs
+neither Python nor Node. There is no download yet, so build it from a source checkout:
+
+```bash
+(cd frontend && npm ci && npm run build)
+uv run --isolated --managed-python --group binary pyinstaller binary/bufferstop.spec
+```
+
+Copy `dist/bufferstop` to where you want it. Use `bufferstop` as above, and `bufferstop api` in place
+of `bufferstop-api`:
+
+```bash
+bufferstop --policy policy.yaml -- your-server-command
+bufferstop api --migrate   # with the two tokens in its environment
+```
+
+- It runs on the kind of system that built it: Linux or macOS, with the same type of processor.
+  Linux needs glibc 2.34 or later, as in Ubuntu 22.04, Debian 12 and RHEL 9.
+- Each start unpacks about 80 MB into the temporary folder and removes it at the end. If that folder
+  does not allow programs to run, set `TMPDIR` to one that does.
 
 ## Put the tool server in a sandbox
 
@@ -252,7 +274,7 @@ Planned: the injection classifier, LangGraph and Docker Compose. The rest is in 
 | Injection detection | Rules first, then a classifier | Fast checks first, a model for harder cases |
 | Demo agent | LangGraph | A realistic agent to attack and protect |
 | Tests and quality | pytest, Ruff, mypy, GitHub Actions | Tests, linting and types checked on every push |
-| Packaging | Docker Compose | Starts the full demo with one command |
+| Packaging | PyInstaller, Docker Compose | One file to install; the full demo with one command |
 
 Redis and OpenTelemetry are left out until there is a clear need.
 
@@ -271,9 +293,9 @@ bufferstop/
 │   ├── stop.py            # Kill switch
 │   ├── sandbox.py         # Limits what a tool server can reach
 │   ├── transport.py       # Connections over stdio and HTTP
-│   └── api/               # FastAPI service and database
+│   └── api/               # FastAPI service, database and its Alembic migrations
+├── binary/                # Builds the single-file program
 ├── frontend/              # React page for approvals and activity
-├── migrations/            # Alembic database migrations
 ├── policies/default.yaml  # Policy for the demo tools
 ├── examples/              # Demo tool server and scripted attack
 ├── tests/                 # Unit and integration tests
@@ -282,7 +304,7 @@ bufferstop/
 └── docs/research.md       # Similar projects and trends
 ```
 
-Planned: Docker files. The API runs from a source checkout only.
+Planned: Docker files.
 
 ## Roadmap
 
@@ -296,7 +318,7 @@ Planned: Docker files. The API runs from a source checkout only.
 - [x] **5a. Streamable HTTP:** for tool servers and agents
 - [ ] **5b. WebSocket**
 - [x] **6a. Process sandbox** for tool servers on Linux
-- [ ] **6b. Single file to install**
+- [ ] **6b. Single file to install:** you can build it today; a download is still to come
 - [ ] **7. Demos:** the five scenarios below, with a video
 
 ## Demo scenarios
