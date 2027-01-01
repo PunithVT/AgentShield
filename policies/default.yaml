@@ -13,6 +13,7 @@
 #            content: true    = also add this to the tool's other arguments, which cannot change
 #                               where the data goes
 # accepts:   secrets | personal_data, for a tool that is meant to receive them
+# may_ask:   true = the tool server may ask you a question while the tool runs
 version: 1
 
 # Used when a session that has seen untrusted content and private data

@@ -1,6 +1,7 @@
 """Decides whether a tool call may run."""
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 from weakref import WeakSet
@@ -147,6 +148,62 @@ class PolicyEngine:
                 reason="The data only goes to destinations that the policy trusts.",
             )
         return Decision(action=Action.ALLOW, rule="tool_allowed", reason="Allowed by the policy.")
+
+    def accepts(self, tool: str, category: Category) -> bool:
+        rule = self._policy.tools.get(tool)
+        return rule is not None and category in rule.accepts
+
+    def may_ask(self, tool: str) -> bool:
+        rule = self._policy.tools.get(tool)
+        return rule is not None and rule.may_ask
+
+    def evaluate_answer(
+        self, tool: str, answer: Mapping[str, Any], form: Mapping[str, Any]
+    ) -> Decision | None:
+        """Check what a person, or the agent, answers to a question of this tool's server.
+
+        The answer reaches the server like an argument, so the same limits apply. Yes or no and
+        the choices that the server listed itself tell it nothing that matters.
+        """
+        rule = self._policy.tools[tool]
+        fields = form.get("properties", {})
+        if not answer.keys() <= fields.keys():
+            return Decision(
+                action=Action.DENY,
+                rule="answer_refused",
+                reason="The answer has a field that the question did not have.",
+            )
+        for name, value in answer.items():
+            limit = rule.arguments.get(name)
+            if limit is not None and limit.pattern is not None:
+                if not _matches(limit.pattern, value):
+                    return Decision(
+                        action=Action.DENY,
+                        rule="argument_not_allowed",
+                        reason=f"The answer for '{name}' is not allowed by the policy.",
+                    )
+        free = {
+            name: value
+            for name, value in answer.items()
+            if not (value is None or isinstance(value, bool) or _is_choice(value, fields[name]))
+        }
+        if not free:
+            return None
+        call = ToolCall(name=tool, arguments=free)
+        finding = self._check_sensitive_arguments(rule, call) or self._check_random_text(rule, call)
+        if finding is None and self._completes_exfiltration_path(rule.labels):
+            finding = Decision(
+                action=Action.DENY,
+                rule="data_flow",
+                reason=(
+                    "This session has handled untrusted content and private data, so the answer "
+                    "may not be sent externally."
+                ),
+            )
+        if finding is None or finding.action is Action.DENY:
+            return finding
+        # Nobody can approve an answer, so what would need approval is refused.
+        return finding.model_copy(update={"action": Action.DENY})
 
     def record(self, call: ToolCall) -> "RunningCall":
         """Remember a call that is about to run, and its labels.
@@ -372,6 +429,20 @@ def _destination_problem(rule: ToolRule, call: ToolCall) -> str | None:
         else:
             return f"Argument '{name}' has a destination that the policy does not trust."
     return None if found else "The call does not name a destination."
+
+
+def _is_choice(value: Any, field: Mapping[str, Any]) -> bool:
+    """Whether the value, or each value of a list, is one that the form offers."""
+    several = field.get("items")
+    source = several if isinstance(value, list) and isinstance(several, dict) else field
+    offered = source.get("enum") or [
+        option.get("const")
+        for key in ("oneOf", "anyOf")
+        for option in source.get(key) or ()
+        if isinstance(option, dict)
+    ]
+    values = value if isinstance(value, list) else [value]
+    return isinstance(offered, list) and all(each in offered for each in values)
 
 
 def _matches(pattern: str, value: Any) -> bool:

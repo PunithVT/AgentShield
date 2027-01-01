@@ -24,7 +24,7 @@ from bufferstop.policy.draft import draft_policy
 from bufferstop.proxy import create_proxy
 from bufferstop.proxy.results import check_description
 from bufferstop.proxy.tool_lock import ToolLock, ToolLockError, load_lock, save_lock
-from bufferstop.proxy.upstream import ListingError
+from bufferstop.proxy.upstream import ListingError, split_name
 from bufferstop.servers import Servers, check_names, from_options, load_servers
 from bufferstop.shared import SharedMemory
 from bufferstop.stop import ApiStop, StopFile, StopSwitch
@@ -278,7 +278,9 @@ async def _serve(
 ) -> None:
     if args.stop_file is not None:
         switches = (*switches, StopFile(args.stop_file))
-    async with connect_servers(servers) as upstream:
+    found = [split_name(name, servers) for name, tool in policy.tools.items() if tool.may_ask]
+    asking = {server[0] for server in found if server is not None}
+    async with connect_servers(servers, asking) as upstream:
         proxy = create_proxy(
             upstream,
             PolicyEngine(policy),
