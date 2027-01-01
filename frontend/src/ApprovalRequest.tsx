@@ -5,6 +5,7 @@ import { formatTimeLeft, plural } from "./format";
 import { CheckIcon, ClockIcon, CrossIcon, WarningIcon } from "./icons";
 import { DrillLabel, OutcomeLabel, SessionId } from "./labels";
 import { hasForeignAddress, splitLookAlikes } from "./lookAlikes";
+import { OriginList } from "./OriginList";
 import { isExpired, type Entry } from "./queue";
 import { ServerText } from "./ServerText";
 
@@ -64,6 +65,7 @@ export function ApprovalRequest({ entry, now, settledAs, onDecide }: Props) {
       <p className="reason">
         <ServerText text={approval.reason} />
       </p>
+      <OriginList origins={approval.origins ?? []} />
       <Arguments text={approval.arguments} labelledBy={headingId} />
       <div className="request-foot">
         {open ? (

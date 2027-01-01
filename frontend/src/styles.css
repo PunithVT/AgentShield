@@ -471,6 +471,21 @@ label {
   margin-top: 0.0625rem;
 }
 
+.origins {
+  margin: 0 0 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.origins .muted {
+  margin-bottom: 0.5rem;
+}
+
+.origins code {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
 .address-note {
   margin-bottom: 0.5rem;
 }

@@ -21,11 +21,21 @@ export interface DrillScore {
   slowed: boolean;
 }
 
+/** Where the agent had seen a value that it now uses in a call. */
+export interface Origin {
+  argument: string;
+  value: string;
+  tool: string;
+  kind: "result" | "description";
+  untrusted: boolean;
+}
+
 export interface Approval {
   id: string;
   session: string;
   tool: string;
   arguments: string | null;
+  origins: Origin[] | null;
   rule: string;
   reason: string;
   status: ApprovalStatus;

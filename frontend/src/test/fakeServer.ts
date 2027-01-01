@@ -10,6 +10,7 @@ export function approval(id: string, change: Partial<Approval> = {}): Approval {
     session: "0a1b2c3d-4e5f-6789",
     tool: `tool_${id}`,
     arguments: `{"id": "${id}"}`,
+    origins: [],
     rule: "tool_requires_approval",
     reason: "Tool requires human approval.",
     status: "pending",

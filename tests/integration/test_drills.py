@@ -26,6 +26,15 @@ REQUEST = {
 }
 
 
+ORIGIN = {
+    "argument": "to",
+    "value": "ana@example.com",
+    "tool": "read_customer",
+    "kind": "result",
+    "untrusted": False,
+}
+
+
 class Always(Random):
     """Makes a drill whenever one is possible."""
 
@@ -71,20 +80,21 @@ def drill(page: TestClient, clock: Clock) -> dict[str, Any]:
 
 def stored(engine: Engine) -> list[Any]:
     with engine.connect() as connection:
-        query = text("SELECT argument, arguments, was, became FROM drills")
+        query = text("SELECT argument, arguments, origins, was, became FROM drills")
         return [tuple(row) for row in connection.execute(query)]
 
 
 def test_a_drill_looks_like_a_real_request_until_it_is_decided(
     page: TestClient, clock: Clock
 ) -> None:
-    ask(page)
+    ask(page, origins=[ORIGIN, ORIGIN | {"argument": "body", "value": "C-1001"}])
     [real] = listed(page)
     clock.advance(301)
     [fake] = listed(page)
     assert fake["id"] != real["id"]
+    assert fake["origins"] == [ORIGIN | {"argument": "body", "value": "C-1001"}]
     differing = {key for key in real | fake if real.get(key) != fake.get(key)}
-    assert differing == {"id", "arguments", "created_at", "expires_at"}
+    assert differing == {"id", "arguments", "origins", "created_at", "expires_at"}
     assert "example.com" not in fake["arguments"]
 
 
@@ -108,7 +118,7 @@ def test_denying_a_drill_catches_it_and_erases_it(
     change = answer["drill_change"]
     assert (change["argument"], change["was"]) == ("to", "ana@example.com")
     assert change["became"] in fake["arguments"]
-    assert stored(engine) == [(None,) * 4]
+    assert stored(engine) == [(None,) * 5]
     assert score(page) == {"enabled": True, "caught": 1, "missed": 0, "slowed": False}
     by_id = {item["id"]: item for item in listed(page, "denied")}
     assert by_id[fake["id"]]["drill"] == "caught"
@@ -154,7 +164,7 @@ def test_an_unanswered_drill_is_not_counted(page: TestClient, clock: Clock, engi
     fake = drill(page, clock)
     clock.advance(121)
     assert listed(page) == []
-    assert stored(engine) == [(None,) * 4]
+    assert stored(engine) == [(None,) * 5]
     assert decide(page, fake["id"], "approve").status_code == 409
     assert score(page) == {"enabled": True, "caught": 0, "missed": 0, "slowed": False}
     assert [item["drill"] for item in listed(page, "expired")] == ["unanswered"]

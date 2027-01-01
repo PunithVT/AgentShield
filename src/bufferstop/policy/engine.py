@@ -36,6 +36,10 @@ class PolicyEngine:
         rule = self._policy.tools.get(tool)
         return rule is not None and rule.action is not Action.DENY and tool not in self._blocked
 
+    def labels(self, tool: str) -> frozenset[Label]:
+        rule = self._policy.tools.get(tool)
+        return frozenset() if rule is None else rule.labels
+
     def block(self, tool: str, reason: str) -> Decision:
         """Deny a tool for the rest of the session, because its definition cannot be trusted."""
         decision = Decision(action=Action.DENY, rule="tool_changed", reason=reason)

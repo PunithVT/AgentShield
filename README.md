@@ -171,6 +171,19 @@ the database to an agent. An agent that runs as your user and can read your file
 Arguments are erased once a request is decided or withdrawn, and within a minute after it expires.
 If the API is not running at that time, they are erased when it next starts.
 
+### Where a value came from
+
+An approval request also says where the agent had seen the values it uses, such as
+`eve@evil.com in to came from untrusted content: what read_page returned`. An address that only
+appeared in a web page was probably not chosen by the user.
+
+- It covers email addresses, web addresses, and other specific values such as account numbers and
+  file names. It shows the first place where the value appeared, unless the agent had used it before.
+- **It is a hint, not a guarantee.** A value that the agent rewrote or put together is not found, so
+  no message does not mean that a value is safe.
+- The gateway keeps what the session read in memory, up to 2 million characters, and never stores
+  it. The values it shows are erased together with the arguments.
+
 ## Approval drills
 
 Bufferstop assumes the model can be tricked. Drills assume the person approving can be too. In

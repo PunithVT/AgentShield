@@ -27,8 +27,9 @@ from mcp.types import (
 from bufferstop.approval import ApprovalError, ApprovalStatus, Approver
 from bufferstop.audit import AuditLog
 from bufferstop.finish import finish
-from bufferstop.models import Action, Decision, ToolCall
+from bufferstop.models import Action, Decision, Label, ToolCall
 from bufferstop.policy import PolicyEngine, RunningCall
+from bufferstop.proxy.origins import Origins
 from bufferstop.proxy.results import check_description, check_result
 from bufferstop.proxy.tool_lock import ToolLock
 from bufferstop.proxy.upstream import (
@@ -106,6 +107,7 @@ def create_proxy(
         upstream if isinstance(upstream, ToolServers) else ToolServers({ONLY_SERVER: upstream})
     )
     tool_lock = lock or ToolLock()
+    origins = None if approver is None or watch else Origins()  # Only a person uses them.
     active = 0
     flagged: set[str] = set()  # Tools whose description was already logged.
     unlogged: dict[str, Decision] = {}  # Blocked tools. Kept until the log write works.
@@ -133,6 +135,8 @@ def create_proxy(
                 continue
             seen = engine.seen
             found = check_description(tool, engine)
+            if origins is not None:
+                origins.saw_description(tool, untrusted=found is not None)
             if found is not None and tool.name not in flagged:
                 await audit.write(ToolCall(name=tool.name, arguments={}), found, seen)
                 flagged.add(tool.name)
@@ -225,7 +229,7 @@ def create_proxy(
         try:
             outcome: RunningCall | str | None = await ensure_checked(call)
             if outcome is None:
-                outcome = await _authorize(call, engine, audit, approver, switches, watch)
+                outcome = await _authorize(call, engine, audit, approver, switches, origins, watch)
         except Exception as exc:
             _log_failure("Security check failed; denying the call", exc)
             await _log_denial(call, _CHECK_FAILED)
@@ -269,6 +273,10 @@ def create_proxy(
             return _blocked("The tool ran, but its result could not be checked and was withheld.")
         if decision is not None and decision.action is Action.DENY:
             return _blocked(decision.reason)
+        if origins is not None:
+            detected = decision is not None and decision.rule == "injection_in_result"
+            untrusted = detected or Label.UNTRUSTED in engine.labels(call.name)
+            origins.saw_result(call.name, result, untrusted=untrusted)
         return result
 
     return Server(
@@ -286,15 +294,18 @@ async def _authorize(
     audit: AuditLog,
     approver: Approver | None,
     switches: Sequence[StopSwitch],
+    origins: Origins | None,
     watch: bool,
 ) -> RunningCall | str:
     """Return the recorded call if it may run, or the reason it may not."""
+    number = 0 if origins is None else origins.saw_call(call.arguments)
     decision, running = await _settle(call, engine, audit, switches, None, watch)
     if decision.action is Action.REQUIRE_APPROVAL:
         if approver is None:
             return f"Approval required: {decision.reason}"
         try:
-            answer = _ANSWERS[await approver.ask(call, decision)]
+            seen_in = [] if origins is None else origins.trace(call.arguments, number)
+            answer = _ANSWERS[await approver.ask(call, decision, seen_in)]
         except ApprovalError as exc:
             answer = Decision(action=Action.DENY, rule="approval_failed", reason=str(exc))
         except asyncio.CancelledError:

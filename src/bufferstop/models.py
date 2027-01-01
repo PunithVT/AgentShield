@@ -21,6 +21,14 @@ class Label(StrEnum):
     DESTRUCTIVE = "destructive"  # Changes or deletes something, or runs code.
 
 
+MAX_ORIGINS = 10  # Values in one call whose origin is shown.
+
+
+class OriginKind(StrEnum):
+    RESULT = "result"
+    DESCRIPTION = "description"
+
+
 class ToolCall(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -34,3 +42,15 @@ class Decision(BaseModel):
     action: Action
     rule: str
     reason: str
+
+
+class Origin(BaseModel):
+    """Where the agent had seen a value that it now uses in a call."""
+
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    argument: str = Field(max_length=200)
+    value: str = Field(max_length=200)
+    tool: str = Field(max_length=200)
+    kind: OriginKind
+    untrusted: bool

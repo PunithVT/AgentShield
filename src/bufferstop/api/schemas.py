@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 from bufferstop.approval import MAX_ARGUMENTS, MAX_TIMEOUT, MIN_TIMEOUT, ApprovalStatus
-from bufferstop.models import Action
+from bufferstop.models import MAX_ORIGINS, Action, Origin
 
 
 def _no_nul(value: str) -> str:
@@ -59,6 +59,7 @@ class NewApproval(BaseModel):
     rule: ShortText
     reason: Reason
     timeout_seconds: int = Field(strict=True, ge=MIN_TIMEOUT, le=MAX_TIMEOUT)
+    origins: list[Origin] = Field(default=[], max_length=MAX_ORIGINS)
 
 
 class ApprovalState(BaseModel):
@@ -89,6 +90,7 @@ class Approval(ApprovalState):
     session: str
     tool: str
     arguments: str | None
+    origins: list[Origin] | None  # Erased together with the arguments.
     rule: str
     reason: str
     created_at: datetime

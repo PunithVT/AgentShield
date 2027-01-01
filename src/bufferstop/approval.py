@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections.abc import Sequence
 from enum import StrEnum
 from typing import Protocol
 from uuid import UUID
@@ -10,7 +11,7 @@ from pydantic import BaseModel, ValidationError
 
 from bufferstop.api_client import ApiClient, ApiError, ApiUnavailableError
 from bufferstop.finish import finish
-from bufferstop.models import Decision, ToolCall
+from bufferstop.models import Decision, Origin, ToolCall
 from bufferstop.text import clean, display_arguments
 
 logger = logging.getLogger(__name__)
@@ -33,7 +34,9 @@ class ApprovalError(Exception):
 
 
 class Approver(Protocol):
-    async def ask(self, call: ToolCall, decision: Decision) -> ApprovalStatus:
+    async def ask(
+        self, call: ToolCall, decision: Decision, origins: Sequence[Origin] = ()
+    ) -> ApprovalStatus:
         """Wait for the final status, or raise. The proxy blocks the call if this raises."""
 
 
@@ -57,7 +60,9 @@ class ApiApprover:
         self._poll_interval = poll_interval
         self._grace = grace
 
-    async def ask(self, call: ToolCall, decision: Decision) -> ApprovalStatus:
+    async def ask(
+        self, call: ToolCall, decision: Decision, origins: Sequence[Origin] = ()
+    ) -> ApprovalStatus:
         arguments = display_arguments(call.arguments)
         if len(arguments) > MAX_ARGUMENTS:
             # Shortening it would hide part of the call from the approver.
@@ -69,6 +74,7 @@ class ApiApprover:
             "rule": decision.rule,
             "reason": clean(decision.reason, 1000),
             "timeout_seconds": self._timeout,
+            "origins": [origin.model_dump(mode="json") for origin in origins],
         }
         try:
             # The server decides when the approval expires. This limit is only for a
