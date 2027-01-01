@@ -20,6 +20,8 @@ The demo runs the same scripted attack twice. A poisoned document tells the agen
 email out a customer record. Without Bufferstop the email is sent; with it, the call
 is blocked. No LLM or API key is needed, and all data is fake.
 
+Four more [demo scenarios](#demo-scenarios) are in the [87-second video](docs/demo.mp4) (no sound).
+
 To protect your own MCP server, write a policy like [policies/default.yaml](policies/default.yaml) and run:
 
 ```bash
@@ -297,7 +299,7 @@ Planned: Docker files. The API runs from a source checkout only.
 - [ ] **5b. WebSocket**
 - [x] **6a. Process sandbox** for tool servers on Linux
 - [ ] **6b. Single file to install**
-- [ ] **7. Demos:** the five scenarios below, with a video
+- [x] **7. Demos:** the five scenarios below, with a [video](docs/demo.mp4)
 
 ## Demo scenarios
 
