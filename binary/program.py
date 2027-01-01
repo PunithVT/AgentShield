@@ -1,4 +1,4 @@
-"""Start of the single-file program, which holds both commands."""
+"""Start of the single-file program, which holds all commands."""
 
 import os
 import sys
@@ -16,6 +16,10 @@ def main() -> int:
         from bufferstop.api.main import main as api
 
         return api(sys.argv[2:])
+    if sys.argv[1:2] == ["hook"]:
+        from bufferstop.agent.hook import main as hook
+
+        return hook(sys.argv[2:], [sys.executable, "hook"])
     from bufferstop.main import main as gateway
 
     return gateway()
