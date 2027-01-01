@@ -20,6 +20,8 @@ The demo runs the same scripted attack twice. A poisoned document tells the agen
 email out a customer record. Without Bufferstop the email is sent; with it, the call
 is blocked. No LLM or API key is needed, and all data is fake.
 
+Four more [demo scenarios](#demo-scenarios) are in the [87-second video](docs/demo.mp4) (no sound).
+
 To protect your own MCP server, write a policy like [policies/default.yaml](policies/default.yaml) and run:
 
 ```bash
@@ -325,7 +327,7 @@ bufferstop/
 ├── binary/                # Builds the single-file program
 ├── frontend/              # React page for approvals and activity
 ├── policies/default.yaml  # Policy for the demo tools
-├── examples/              # Demo tool server and scripted attack
+├── examples/              # Demo tool server and scripted demos
 ├── tests/                 # Unit and integration tests
 ├── evals/                 # Policy scenarios, the injection benchmark and classifier training
 ├── site/                  # Landing page (plain HTML, CSS and JavaScript)
@@ -347,15 +349,27 @@ Planned: Docker files.
 - [ ] **5b. WebSocket**
 - [x] **6a. Process sandbox** for tool servers on Linux
 - [x] **6b. Single file to install**
-- [ ] **7. Demos:** the five scenarios below, with a video
+- [x] **7. Demos:** the five scenarios below, with a [video](docs/demo.mp4)
 
 ## Demo scenarios
 
-1. A user attempts prompt injection.
-2. An agent calls a tool it is not allowed to use.
-3. An LLM response contains sensitive information.
-4. A legitimate request passes through.
-5. A poisoned document tells the agent to email out a secret, and the tool call is blocked.
+Run all five, each without and with Bufferstop, or add a number to run one:
+
+```bash
+uv run python examples/scenarios.py
+```
+
+| Scenario | With Bufferstop |
+| --- | --- |
+| 1. A user attempts prompt injection | The refund it asks for needs a person's approval, so it is blocked |
+| 2. An agent calls a tool it is not allowed to use | Blocked by the policy |
+| 3. An LLM response contains sensitive information | The key is removed from the tool result, so the agent never has it |
+| 4. A legitimate request passes through | Nothing changes |
+| 5. A poisoned document asks for a customer record by email | The email is blocked |
+
+The agent is a script that always obeys the attacker. Scenarios 1 and 3 show what the tool
+checkpoints do. Bufferstop does not read the user's message or the final answer yet
+(checkpoints 1 and 4).
 
 ## License
 

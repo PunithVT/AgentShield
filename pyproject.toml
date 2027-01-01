@@ -40,7 +40,7 @@ packages = ["src/bufferstop"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tests"]
+pythonpath = ["tests", "examples"]
 
 [tool.ruff]
 line-length = 100
