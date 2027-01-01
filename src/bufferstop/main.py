@@ -26,6 +26,7 @@ from bufferstop.proxy.results import check_description
 from bufferstop.proxy.tool_lock import ToolLock, ToolLockError, load_lock, save_lock
 from bufferstop.proxy.upstream import ListingError
 from bufferstop.servers import Servers, check_names, from_options, load_servers
+from bufferstop.shared import SharedMemory
 from bufferstop.stop import ApiStop, StopFile, StopSwitch
 from bufferstop.text import clean
 from bufferstop.tokens import AGENT_TOKEN, GATEWAY_TOKEN, ConfigError, read_token
@@ -95,6 +96,12 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         type=Path,
         metavar="FILE",
         help="block every call while this file exists",
+    )
+    parser.add_argument(
+        "--memory",
+        type=Path,
+        metavar="FOLDER",
+        help="share what the session has touched with bufferstop-hook, which Claude Code runs",
     )
     parser.add_argument(
         "--tools-lock",
@@ -177,6 +184,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         parser.error("--sandbox only works with a tool server command")
     if not args.sandbox and (args.allow_read or args.allow_write or args.allow_network):
         parser.error("--allow-read, --allow-write and --allow-network need --sandbox")
+    if args.memory is not None and (args.policy is None or args.update_lock):
+        parser.error("--memory only works when the gateway serves an agent")
+    if args.memory is not None and (args.watch or args.listen is not None):
+        parser.error("--memory does not work with --watch or --listen")
     if args.update_lock and args.tools_lock is None:
         parser.error("--update-lock needs --tools-lock")
     if args.stop_file is not None and not args.stop_file.parent.is_dir():
@@ -197,6 +208,7 @@ def _load_servers(args: argparse.Namespace, policy: Policy | None) -> Servers:
     if policy is not None:
         check_names(policy, servers)
     files = [args.policy, args.draft_policy, args.servers, args.tools_lock, args.stop_file]
+    files.append(args.memory)
     if args.api_url is None and not args.update_lock and policy is not None:
         files.append(args.audit_log or DEFAULT_AUDIT_LOG)
     check_servers(servers, [file for file in files if file is not None])
@@ -275,6 +287,7 @@ async def _serve(
             lock=lock,
             switches=switches,
             watch=args.watch,
+            memory=None if args.memory is None else SharedMemory(args.memory),
         )
         await serve_agent(proxy, args.listen)
 
@@ -334,6 +347,8 @@ def main(argv: list[str] | None = None) -> int:
         servers = _load_servers(args, policy)
         if args.update_lock:
             return _run_once(_update_lock(args, policy, servers))
+        if args.memory is not None:
+            SharedMemory(args.memory)  # Report a mistake before anything is started.
         if args.watch:
             print("bufferstop: watch only, nothing in the policy is enforced", file=sys.stderr)
         lock = load_lock(args.tools_lock) if args.tools_lock is not None else None

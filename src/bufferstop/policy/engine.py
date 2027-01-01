@@ -13,6 +13,7 @@ from bufferstop.models import Action, Decision, Label, ToolCall
 from bufferstop.policy.chains import ChainProgress
 from bufferstop.policy.destinations import is_left_out, is_trusted
 from bufferstop.policy.schema import InjectionRule, Policy, ResultAction, ResultSize, ToolRule
+from bufferstop.shared import SharedMemory
 
 
 class PolicyEngine:
@@ -29,10 +30,26 @@ class PolicyEngine:
         self._chains = [ChainProgress(chain, policy.tools) for chain in policy.chains]
         self._waiting: WeakSet[RunningCall] = WeakSet()
         self._flagged_descriptions: set[str] = set()
+        self._shared: tuple[SharedMemory, str] | None = None
 
     @property
     def seen(self) -> frozenset[Label]:
         return frozenset(self._seen)
+
+    def share(self, memory: SharedMemory, session: str) -> None:
+        """Learn what the agent's own tools have touched, and keep telling their hook the same.
+
+        Call this before each call, because the hook can add labels at any time.
+        """
+        self._shared = memory, session
+        for label in sorted(memory.seen(session) - self._seen):
+            self._record_detected(label, None)
+        self._tell()
+
+    def _tell(self) -> None:
+        if self._shared is not None:
+            memory, session = self._shared
+            memory.mark(session, self._seen)
 
     def is_visible(self, tool: str) -> bool:
         rule = self._policy.tools.get(tool)
@@ -138,6 +155,7 @@ class PolicyEngine:
         """
         rule = self._policy.tools[call.name]
         self._seen |= rule.labels & {Label.UNTRUSTED, Label.PRIVATE}
+        self._tell()
         # A chain that is complete by now was part of the decision, so a person may have
         # approved the call. The others are followed until the call is sent, without counting
         # the call itself, because it cannot be two steps.
@@ -203,12 +221,14 @@ class PolicyEngine:
     def record_untrusted_description(self, tool: str) -> None:
         """Like `record_untrusted`, but listing the same tool again is not a new chain step."""
         self._seen.add(Label.UNTRUSTED)
+        self._tell()
         if tool not in self._flagged_descriptions:
             self._flagged_descriptions.add(tool)
             self._record_detected(Label.UNTRUSTED, None)
 
     def _record_detected(self, label: Label, tool: str | None) -> None:
         self._seen.add(label)
+        self._tell()
         rule = self._policy.tools.get(tool) if tool is not None else None
         if rule is not None and label in rule.labels:
             return  # The call itself could already count for this label while it was running.

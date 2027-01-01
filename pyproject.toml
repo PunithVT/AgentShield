@@ -27,6 +27,7 @@ Repository = "https://github.com/PunithVT/bufferstop"
 [project.scripts]
 bufferstop = "bufferstop.main:main"
 bufferstop-api = "bufferstop.api.main:main"
+bufferstop-hook = "bufferstop.agent.hook:main"
 
 [dependency-groups]
 binary = ["pyinstaller>=6.22"]

@@ -40,6 +40,7 @@ from bufferstop.proxy.upstream import (
     ToolServers,
     Upstream,
 )
+from bufferstop.shared import SharedMemory
 from bufferstop.stop import StopSwitch
 from bufferstop.watch import would
 
@@ -75,6 +76,15 @@ _TOO_MANY = Decision(
     rule="too_many_calls",
     reason="Too many calls are running at once. Wait for some of them to finish.",
 )
+_UNANNOUNCED = Decision(
+    action=Action.DENY,
+    rule="hook_missing",
+    reason=(
+        "Bufferstop's hook in Claude Code did not announce this call, so it is unknown what the "
+        "agent's own tools have read."
+    ),
+)
+_CALL_ID = "claudecode/toolUseId"  # Claude Code sends this with each call.
 _NO_ANSWER = (ConnectionClosedError, RequestTimeoutError)
 _CANCELLED = Decision(
     action=Action.DENY,
@@ -92,6 +102,7 @@ def create_proxy(
     lock: ToolLock | None = None,
     switches: Sequence[StopSwitch] = (),
     watch: bool = False,
+    memory: SharedMemory | None = None,
 ) -> Server[Any]:
     """Create a proxy for one agent session. `upstream` must already be connected.
 
@@ -102,6 +113,9 @@ def create_proxy(
     With `watch`, what the policy would do is logged and not done. Only the kill switch, the
     limit on running calls, a failure of the gateway itself and a tool server that asks for
     input still stop a call.
+
+    With `memory`, only calls that Claude Code's hook has announced can run, and both remember
+    the same things about the session.
     """
     if isinstance(upstream, Client):
         upstream = DirectUpstream(upstream)
@@ -223,12 +237,18 @@ def create_proxy(
             return _blocked(_TOO_MANY.reason)
         active += 1
         try:
-            return await check_and_forward(call)
+            return await check_and_forward(call, (params.meta or {}).get(_CALL_ID))
         finally:
             active -= 1
 
-    async def check_and_forward(call: ToolCall) -> CallToolResult:
+    async def check_and_forward(call: ToolCall, call_id: object) -> CallToolResult:
         try:
+            if memory is not None:
+                session = memory.session_of(call_id)
+                if session is None:
+                    await _log_denial(call, _UNANNOUNCED)
+                    return _blocked(_UNANNOUNCED.reason)
+                engine.share(memory, session)
             outcome: RunningCall | str | None = await ensure_checked(call)
             if outcome is None:
                 outcome = await _authorize(call, engine, audit, approver, switches, origins, watch)

@@ -25,6 +25,12 @@ data_flow:
 destructive:
   after_untrusted: require_approval
 
+# For Claude Code's own tools, which only bufferstop-hook checks. See the README.
+# agent_tools:
+#   action: require_approval   # or deny
+#   trusted_sites: ["https://docs.python.org"]
+#   labels: {mcp__tickets: [untrusted, private]}
+
 # Restrict a call once other calls have run before it, in this order. A step names
 # tools or a label. For example, to ask a person before an email that follows a
 # customer lookup:
