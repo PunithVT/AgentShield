@@ -1,6 +1,7 @@
 import { ApprovalRequest } from "./ApprovalRequest";
+import { Drills } from "./Drills";
 import { formatTime } from "./format";
-import { OutcomeLabel, SessionId } from "./labels";
+import { DrillLabel, OutcomeLabel, SessionId } from "./labels";
 import { isOpen } from "./queue";
 import { ServerText } from "./ServerText";
 import { endTime, PENDING_LIMIT, type ApprovalsState } from "./useApprovals";
@@ -54,31 +55,38 @@ export function Approvals(props: ApprovalsState) {
         )}
       </section>
 
-      <section aria-labelledby="recent-heading" className="recent">
-        <h2 id="recent-heading">Recent decisions</h2>
-        {props.recentProblem !== null && <p className="muted">Could not refresh this list.</p>}
-        {recent === null ? (
-          props.recentProblem === null && <p className="muted">Loading.</p>
-        ) : recent.length === 0 ? (
-          <p className="muted">No decisions yet.</p>
-        ) : (
-          <ol>
-            {recent.slice(0, RECENT_SHOWN).map((item) => (
-              <li key={item.id}>
-                <span className="tool">
-                  <ServerText text={item.tool} />
-                </span>
-                <OutcomeLabel status={item.status} />
-                <span className="muted">
-                  {item.status === "withdrawn" && "Requested "}
-                  <time dateTime={endTime(item)}>{formatTime(endTime(item))}</time>, session{" "}
-                  <SessionId session={item.session} />
-                </span>
-              </li>
-            ))}
-          </ol>
-        )}
-      </section>
+      <div className="side">
+        <Drills score={props.drillScore} last={props.lastDrill} />
+        <section aria-labelledby="recent-heading" className="recent">
+          <h2 id="recent-heading">Recent decisions</h2>
+          {props.recentProblem !== null && <p className="muted">Could not refresh this list.</p>}
+          {recent === null ? (
+            props.recentProblem === null && <p className="muted">Loading.</p>
+          ) : recent.length === 0 ? (
+            <p className="muted">No decisions yet.</p>
+          ) : (
+            <ol>
+              {recent.slice(0, RECENT_SHOWN).map((item) => (
+                <li key={item.id}>
+                  <span className="tool">
+                    <ServerText text={item.tool} />
+                  </span>
+                  {item.drill ? (
+                    <DrillLabel drill={item.drill} />
+                  ) : (
+                    <OutcomeLabel status={item.status} />
+                  )}
+                  <span className="muted">
+                    {item.status === "withdrawn" && "Requested "}
+                    <time dateTime={endTime(item)}>{formatTime(endTime(item))}</time>, session{" "}
+                    <SessionId session={item.session} />
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      </div>
     </div>
   );
 }
