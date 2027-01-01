@@ -185,8 +185,7 @@ depend on detecting the injection.
 **Limits**
 
 - It relies on correct labels, and on the agent having no other route to its tools or the network.
-- It is deliberately strict: some legitimate workflows will be blocked. Naming
-  [trusted destinations](#trusted-destinations) helps.
+- It is deliberately strict: some legitimate workflows will be blocked.
 - It does not stop private data being sent out before any untrusted content is seen.
 - Without `--api-url`, `require_approval` simply blocks the call.
 - An approver can still be fooled by a request that looks reasonable.
