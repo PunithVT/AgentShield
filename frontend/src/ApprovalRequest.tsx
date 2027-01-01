@@ -3,7 +3,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ApprovalStatus, Decision } from "./api";
 import { formatTimeLeft, plural } from "./format";
 import { CheckIcon, ClockIcon, CrossIcon, WarningIcon } from "./icons";
-import { OutcomeLabel, SessionId } from "./labels";
+import { DrillLabel, OutcomeLabel, SessionId } from "./labels";
 import { hasForeignAddress, splitLookAlikes } from "./lookAlikes";
 import { isExpired, type Entry } from "./queue";
 import { ServerText } from "./ServerText";
@@ -24,6 +24,7 @@ export function ApprovalRequest({ entry, now, settledAs, onDecide }: Props) {
   const result = useRef<HTMLParagraphElement>(null);
   const headingId = `request-${approval.id}`;
   const open = entry.outcome === null && (sending !== null || !isExpired(approval, now));
+  const wait = approval.approve_from === null ? 0 : Date.parse(approval.approve_from) - now;
   const timeLeft = Date.parse(approval.expires_at) - now;
 
   // The pressed button was disabled or removed, which drops keyboard focus. Put
@@ -71,12 +72,17 @@ export function ApprovalRequest({ entry, now, settledAs, onDecide }: Props) {
               type="button"
               className="approve"
               aria-describedby={headingId}
-              disabled={sending !== null}
+              disabled={sending !== null || wait > 0}
               onClick={() => {
                 decide("approve");
               }}
             >
-              <CheckIcon /> {sending === "approve" ? "Approving" : "Approve"}
+              <CheckIcon /> {" "}
+              {sending === "approve"
+                ? "Approving"
+                : wait > 0
+                  ? `Approve in ${Math.ceil(wait / 1000)}s`
+                  : "Approve"}
             </button>
             <button
               type="button"
@@ -116,6 +122,7 @@ export function ApprovalRequest({ entry, now, settledAs, onDecide }: Props) {
 function Result({ entry, settledAs }: Pick<Props, "entry" | "settledAs">) {
   const decided = settledAs === "approved" || settledAs === "denied" ? settledAs : null;
   const { sent, unconfirmed } = entry;
+  if (entry.drill !== null) return <DrillLabel drill={entry.drill} />;
   const asSent = decided !== null && sent.includes(decided === "approved" ? "approve" : "deny");
   if (entry.outcome === "withdrawn" || settledAs === "withdrawn") {
     return (

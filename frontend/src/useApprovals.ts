@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
-import { describeError, HttpError, serverNow, type Api, type Approval, type Decision } from "./api";
+import {
+  describeError,
+  HttpError,
+  serverNow,
+  type Api,
+  type Approval,
+  type Decision,
+  type DrillChange,
+  type DrillScore,
+} from "./api";
 import { plural } from "./format";
 import { isOpen, queueReducer, type Entry } from "./queue";
 import { usePoll, type PollState } from "./usePoll";
@@ -14,11 +23,19 @@ const ENDED = ["approved", "denied", "expired", "withdrawn"] as const;
 /** For each way to end, so that many of one kind cannot push out the others. */
 const RECENT_LIMIT = 25;
 
+export interface DrillResult extends DrillChange {
+  caught: boolean;
+}
+
 export interface ApprovalsState extends PollState {
   entries: Entry[];
   /** Requests that ended, newest first. Null until loaded. */
   recent: Approval[] | null;
   recentProblem: string | null;
+  /** Null until loaded. */
+  drillScore: DrillScore | null;
+  /** The last drill that was answered on this page. */
+  lastDrill: DrillResult | null;
   /** How many requests can still be decided. */
   waiting: number;
   now: number;
@@ -30,6 +47,8 @@ export interface ApprovalsState extends PollState {
 export function useApprovals(api: Api): ApprovalsState {
   const [entries, dispatch] = useReducer(queueReducer, []);
   const [recent, setRecent] = useState<Approval[] | null>(null);
+  const [drillScore, setDrillScore] = useState<DrillScore | null>(null);
+  const [lastDrill, setLastDrill] = useState<DrillResult | null>(null);
   const now = useServerClock();
   const inFlight = useRef(new Set<string>());
 
@@ -40,7 +59,11 @@ export function useApprovals(api: Api): ApprovalsState {
   const applyPending = useCallback((pending: Approval[]) => {
     dispatch({ type: "polled", pending, now: serverNow(), hidden: document.hidden });
   }, []);
-  const { updatedAt, problem } = usePoll(loadPending, applyPending, PENDING_POLL_MS);
+  const {
+    updatedAt,
+    problem,
+    refresh: refreshPending,
+  } = usePoll(loadPending, applyPending, PENDING_POLL_MS);
 
   const loadRecent = useCallback(
     (signal: AbortSignal) =>
@@ -57,11 +80,16 @@ export function useApprovals(api: Api): ApprovalsState {
     refresh: refreshRecent,
   } = usePoll(loadRecent, applyRecent, RECENT_POLL_MS);
 
+  const loadScore = useCallback((signal: AbortSignal) => api.drillScore(signal), [api]);
+  const { refresh: refreshScore } = usePoll(loadScore, setDrillScore, RECENT_POLL_MS);
+
   // When a request leaves the queue, look up how it ended straight away.
   const finished = entries.filter((entry) => entry.outcome !== null).length;
   useEffect(() => {
-    if (finished > 0) refreshRecent();
-  }, [finished, refreshRecent]);
+    if (finished === 0) return;
+    refreshRecent();
+    refreshScore();
+  }, [finished, refreshRecent, refreshScore]);
 
   const decide = useCallback(
     async (id: string, decision: Decision): Promise<void> => {
@@ -70,23 +98,30 @@ export function useApprovals(api: Api): ApprovalsState {
       inFlight.current.add(id);
       dispatch({ type: "sending", id, decision });
       try {
-        const { status } = await api.decide(id, decision);
+        const { status, drill, drill_change: change } = await api.decide(id, decision);
+        if (change) setLastDrill({ ...change, caught: drill === "caught" });
         const outcome = status === "pending" ? "gone" : status;
-        dispatch({ type: "finished", id, outcome, now: serverNow() });
+        dispatch({ type: "finished", id, outcome, drill, now: serverNow() });
+        // After a missed drill, each decision changes when the others can be approved.
+        refreshPending();
       } catch (error) {
         const status = error instanceof HttpError ? error.status : null;
         if (status === 409 || status === 404) {
           const outcome = status === 409 ? "conflict" : "missing";
           dispatch({ type: "finished", id, outcome, now: serverNow() });
+        } else if (status === 429) {
+          const text = "Not approved yet. Read the request first, then try again.";
+          dispatch({ type: "failed", id, problem: text, unconfirmed: false });
+          refreshPending();
         } else {
           const text = `${describeError(error)} Decision not confirmed. Try again.`;
-          dispatch({ type: "failed", id, problem: text });
+          dispatch({ type: "failed", id, problem: text, unconfirmed: true });
         }
       } finally {
         inFlight.current.delete(id);
       }
     },
-    [api],
+    [api, refreshPending],
   );
 
   const clearFinished = useCallback(() => {
@@ -97,6 +132,8 @@ export function useApprovals(api: Api): ApprovalsState {
     entries,
     recent,
     recentProblem,
+    drillScore,
+    lastDrill,
     updatedAt,
     problem,
     waiting: entries.filter((entry) => isOpen(entry, now)).length,
