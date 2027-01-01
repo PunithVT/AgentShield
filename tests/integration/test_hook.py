@@ -7,11 +7,14 @@ import shlex
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 import pytest
 from mcp import Client, StdioServerParameters
+
+from bufferstop.audit.file import verify_file
 
 ROOT = Path(__file__).parents[2]
 POLICY = ROOT / "policies/default.yaml"
@@ -236,3 +239,27 @@ def test_old_announcements_are_removed(agent: Agent) -> None:
     os.utime(path, (old, old))
     agent.start()
     assert not any((agent.memory / "calls").iterdir())
+
+
+def test_hooks_that_run_at_once_keep_one_unbroken_log(agent: Agent) -> None:
+    agent.start()
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda number: agent.before("Read", file_path=f"{number}.txt"), range(8)))
+    assert "Entries checked: 8." in verify_file(agent.memory / "hook-audit.jsonl", None)
+
+
+def test_a_changed_log_blocks_and_says_why(agent: Agent) -> None:
+    agent.start()
+    agent.before("Read", file_path="a.txt")
+    log = agent.memory / "hook-audit.jsonl"
+    log.write_text(log.read_text().replace("Read", "Edit"))
+    done = agent.run(
+        {
+            "hook_event_name": "PreToolUse",
+            "session_id": "s1",
+            "tool_name": "Read",
+            "tool_input": {},
+            "tool_use_id": "t1",
+        }
+    )
+    assert '"deny"' in done.stdout and "Move the file away" in done.stderr

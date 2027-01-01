@@ -1,4 +1,4 @@
-"""Command line: bufferstop-api [--host HOST] [--port PORT] [--migrate]"""
+"""Command line: bufferstop-api [--host HOST] [--port PORT] [--migrate | --verify-log]"""
 
 import argparse
 import os
@@ -10,6 +10,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from bufferstop.api.app import create_app
 from bufferstop.api.database import has_tables, migrate
 from bufferstop.api.settings import DATABASE_URL, Settings
+from bufferstop.audit.chain import LogChangedError, parse_checkpoint
+from bufferstop.audit.export import Exporter, read_headers
 from bufferstop.tokens import ConfigError
 
 
@@ -29,16 +31,44 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--migrate", action="store_true", help="create or update the database tables first"
     )
+    parser.add_argument(
+        "--otlp-endpoint",
+        metavar="URL",
+        help="also send log entries to this OpenTelemetry endpoint, such as http://127.0.0.1:4318",
+    )
+    parser.add_argument(
+        "--verify-log",
+        action="store_true",
+        help="check whether entries of the audit log were changed or removed, then exit",
+    )
+    parser.add_argument(
+        "--checkpoint",
+        metavar="NUMBER:HASH",
+        help="with --verify-log: what an earlier check printed",
+    )
     args = parser.parse_args(argv)
+    if args.checkpoint is not None and not args.verify_log:
+        parser.error("--checkpoint needs --verify-log")
     try:
         settings = Settings.from_env(os.environ)
         if args.migrate:
             migrate()
-        app = create_app(settings)
+        exporter = None
+        if args.otlp_endpoint is not None and not args.verify_log:
+            exporter = Exporter(args.otlp_endpoint, read_headers(os.environ))
+        app = create_app(settings, exporter=exporter)
         if not has_tables(app.state.engine):
             raise ConfigError(
                 "the database is empty or out of date; add --migrate to create or update its tables"
             )
+        if args.verify_log:
+            checkpoint = parse_checkpoint(args.checkpoint) if args.checkpoint else None
+            print(app.state.store.verify_log(checkpoint))
+            return 0
+        app.state.store.check_newest_event()
+    except LogChangedError as exc:
+        print(f"bufferstop-api: the log was changed: {exc}", file=sys.stderr)
+        return 1
     except ConfigError as exc:
         print(f"bufferstop-api: {exc}", file=sys.stderr)
         return 2

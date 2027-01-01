@@ -1,12 +1,12 @@
 """Audit logs. They record argument names but never values, which may be secret."""
 
-import json
-import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
 from bufferstop.api_client import ApiClient
+from bufferstop.audit.export import Emit
+from bufferstop.audit.file import LogFile
 from bufferstop.models import Decision, Label, ToolCall
 from bufferstop.text import clean, clean_names
 
@@ -17,19 +17,28 @@ class AuditLog(Protocol):
 
 
 class JsonlAuditLog:
-    """Appends one JSON object per decision to a file only the owner can read."""
+    """Adds each decision to a file only the owner can read."""
 
-    def __init__(self, path: Path, session: str, *, watch: bool = False) -> None:
+    def __init__(
+        self,
+        path: Path,
+        session: str,
+        *,
+        watch: bool = False,
+        key: bytes | None = None,
+        export: Emit | None = None,
+    ) -> None:
         self._session = session
         self._mode = {"mode": "watch"} if watch else {}
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        self._file = os.fdopen(fd, "a", encoding="utf-8")
+        self._file = LogFile(path, key)
+        self._export = export
 
     async def write(self, call: ToolCall, decision: Decision, seen: frozenset[Label]) -> None:
         event: dict[str, Any] = {"time": datetime.now(UTC).isoformat()} | self._mode
         event |= _event(self._session, call, decision, seen)
-        self._file.write(json.dumps(event) + "\n")
-        self._file.flush()
+        written = await self._file.append(event)
+        if self._export is not None:
+            self._export(written)
 
     def close(self) -> None:
         self._file.close()

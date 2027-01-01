@@ -45,6 +45,7 @@ from bufferstop.api.store import (
     utc_now,
 )
 from bufferstop.approval import ApprovalStatus
+from bufferstop.audit.export import Exporter
 from bufferstop.models import Action
 
 FRONTEND = Path(__file__).resolve().parent / "page"  # Made by "npm run build".
@@ -68,11 +69,18 @@ def create_app(
     clock: Callable[[], datetime] = utc_now,
     frontend: Path = FRONTEND,
     store: Store | None = None,
+    exporter: Exporter | None = None,
 ) -> FastAPI:
     """`store` replaces the one that the database and drill settings would give."""
     if store is None:
         engine = connect(settings.database_url)
-        store = Store(engine, clock, drill_every=settings.drill_every)
+        store = Store(
+            engine,
+            clock,
+            drill_every=settings.drill_every,
+            audit_key=settings.audit_key,
+            export=None if exporter is None else exporter.add,
+        )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -81,11 +89,14 @@ def create_app(
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
+        if exporter is not None:
+            await asyncio.to_thread(exporter.close)
 
     app = FastAPI(
         title="Bufferstop", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
     )
     app.state.engine = store.engine
+    app.state.store = store
     app.add_middleware(_SecurityHeaders)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.add_exception_handler(Exception, _server_error)

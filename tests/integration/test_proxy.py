@@ -13,6 +13,7 @@ import pytest
 from mcp import Client, StdioServerParameters
 from mcp.server.mcpserver import MCPServer
 
+from bufferstop.audit.file import verify_file
 from bufferstop.models import Decision, Label, ToolCall
 from bufferstop.policy import Policy, PolicyEngine
 from bufferstop.proxy import create_proxy
@@ -25,10 +26,11 @@ def with_gateway(
     audit: Path,
     scenario: Callable[[Client], Awaitable[None]],
     policy: Path = ROOT / "policies/default.yaml",
+    options: tuple[str, ...] = (),
 ) -> None:
     async def go() -> None:
         args = ["-m", "bufferstop.main", "--policy", str(policy)]
-        args += ["--audit-log", str(audit), "--"]
+        args += ["--audit-log", str(audit), *options, "--"]
         args += [sys.executable, str(ROOT / "examples/demo_tools/server.py")]
         async with Client(StdioServerParameters(command=sys.executable, args=args)) as agent:
             await scenario(agent)
@@ -109,6 +111,7 @@ def test_poisoned_document_cannot_exfiltrate(tmp_path: Path) -> None:
         ("deny", "data_flow"),
     ]
     assert "secret-x" not in audit.read_text()
+    assert "Entries checked: 4." in verify_file(audit, None)
     assert stat.S_IMODE(audit.stat().st_mode) == 0o600
 
 

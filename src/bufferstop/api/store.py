@@ -3,12 +3,19 @@
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from random import Random, SystemRandom
+from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import Engine, delete, func, select, update
 from sqlalchemy.orm import Session
 
-from bufferstop.api.database import ApprovalRow, DrillRow, EventRow, StopRow
+from bufferstop.api.database import (
+    ApprovalRow,
+    DrillRow,
+    EventRow,
+    NewestEventRow,
+    StopRow,
+)
 from bufferstop.api.drills import alter
 from bufferstop.api.schemas import (
     Approval,
@@ -23,6 +30,8 @@ from bufferstop.api.schemas import (
     StopState,
 )
 from bufferstop.approval import ApprovalStatus
+from bufferstop.audit.chain import AUDIT_KEY, Checker, Link, LogChangedError, check_seal, seal
+from bufferstop.audit.export import Emit
 from bufferstop.models import Action
 from bufferstop.text import clean
 
@@ -71,19 +80,73 @@ class Store:
         drill_every: int = 0,
         drill_delay: tuple[float, float] = DRILL_DELAY,
         random: Random | None = None,
+        audit_key: bytes | None = None,
+        export: Emit | None = None,
     ) -> None:
         self.engine = engine
         self._clock = clock
         self._drill_every = drill_every
         self._drill_delay = drill_delay
         self._random = random or SystemRandom()
+        self._audit_key = audit_key
+        self._export = export
 
     def add_event(self, event: NewEvent) -> Event:
-        row = EventRow(time=self._clock(), **event.model_dump(mode="json"))
         with Session(self.engine) as db, db.begin():
+            # An update first, so that the next writer waits, also on SQLite.
+            newest = db.execute(
+                update(NewestEventRow)
+                .where(NewestEventRow.id == 1)
+                .values(seq=NewestEventRow.seq + 1)
+                .returning(NewestEventRow.seq, NewestEventRow.hash)
+            ).one()
+            row = EventRow(time=self._clock(), **event.model_dump(mode="json"))
+            sealed = seal(_content(row), Link(newest.seq - 1, newest.hash), self._audit_key)
+            row.seq, row.prev, row.hash = sealed["seq"], sealed["prev"], sealed["hash"]
             db.add(row)
+            db.execute(
+                update(NewestEventRow).where(NewestEventRow.id == 1).values(hash=sealed["hash"])
+            )
             db.flush()
-            return Event.model_validate(row)
+            added = Event.model_validate(row)
+        if self._export is not None:
+            self._export(sealed)
+        return added
+
+    def check_newest_event(self) -> None:
+        """Notice a wrong key before new events are linked to the old ones."""
+        query = select(EventRow).where(EventRow.seq.is_not(None)).order_by(EventRow.id.desc())
+        with Session(self.engine) as db:
+            row = db.scalar(query.limit(1))
+            if row is not None and check_seal(_sealed(row), self._audit_key) is None:
+                raise LogChangedError(
+                    f"{AUDIT_KEY} is not the key that the newest event was written with, or the "
+                    "event was changed. A new or different key needs a new database"
+                )
+
+    def verify_log(self, checkpoint: Link | None = None) -> str:
+        """Return a report, or raise LogChangedError."""
+        older = 0
+        with Session(self.engine) as db:
+            # Read first, because events can be added while the others are read.
+            newest = db.get_one(NewestEventRow, 1)
+            checkpoints = (Link(newest.seq, newest.hash), *([checkpoint] if checkpoint else []))
+            checker = Checker(self._audit_key, checkpoints)
+            for row in db.scalars(
+                select(EventRow).order_by(EventRow.id).execution_options(yield_per=1000)
+            ):
+                if row.seq is None and checker.last.seq == 0:
+                    older += 1
+                else:
+                    checker.add(_sealed(row))
+        report = checker.finish()
+        if older:
+            report += (
+                "\nWARNING: not covered, because they are from before this check existed: "
+                f"{older} events."
+                "\nIf this number ever grows, the log was tampered with."
+            )
+        return report
 
     def list_events(
         self, limit: int, before: int | None, action: Action | None, tool: str | None
@@ -370,6 +433,23 @@ class Store:
         if found is None or found.status is not ApprovalStatus.PENDING:
             return False  # Reported as such by the caller.
         return now < _approve_from(found, _last_decision(db))
+
+
+def _content(row: EventRow) -> dict[str, Any]:
+    return {
+        "time": row.time.isoformat(),
+        "session": row.session,
+        "tool": row.tool,
+        "argument_names": row.argument_names,
+        "action": row.action,
+        "rule": row.rule,
+        "reason": row.reason,
+        "session_labels": row.session_labels,
+    }
+
+
+def _sealed(row: EventRow) -> dict[str, Any]:
+    return _content(row) | {"seq": row.seq, "prev": row.prev, "hash": row.hash}
 
 
 _is_pending = ApprovalRow.status == ApprovalStatus.PENDING.value
