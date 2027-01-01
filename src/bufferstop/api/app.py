@@ -45,8 +45,7 @@ from bufferstop.api.store import (
 from bufferstop.approval import ApprovalStatus
 from bufferstop.models import Action
 
-# src/bufferstop/api/app.py is three folders below the root of a source checkout.
-FRONTEND = Path(__file__).resolve().parents[3] / "frontend/dist"
+FRONTEND = Path(__file__).resolve().parent / "page"  # Made by "npm run build".
 MAX_ID = 2**63 - 1
 EXPIRE_INTERVAL = 30.0  # Seconds between two searches for overdue approvals.
 

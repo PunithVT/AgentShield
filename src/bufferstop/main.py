@@ -5,6 +5,7 @@ import asyncio
 import logging
 import os
 import sys
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -40,6 +41,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="bufferstop", description="Run an MCP tool server behind a security policy."
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {version('bufferstop')}")
     parser.add_argument("--policy", type=Path, required=True, help="YAML policy file")
     parser.add_argument(
         "--audit-log",
