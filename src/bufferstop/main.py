@@ -24,6 +24,7 @@ from bufferstop.audit.export import Exporter, read_headers
 from bufferstop.audit.file import verify_file
 from bufferstop.policy import Policy, PolicyEngine, PolicyError, load_policy
 from bufferstop.policy.draft import draft_policy
+from bufferstop.policy.known import known_server
 from bufferstop.proxy import create_proxy
 from bufferstop.proxy.results import check_description
 from bufferstop.proxy.tool_lock import ToolLock, ToolLockError, load_lock, save_lock
@@ -285,7 +286,8 @@ async def _list_tools(servers: Servers) -> list[Tool]:
 
 async def _draft_policy(path: Path, servers: Servers) -> None:
     tools = await _list_tools(servers)
-    text = draft_policy(tools, servers)
+    known = {name: known_server(server.command, server.env) for name, server in servers.items()}
+    text = draft_policy(tools, servers, {name: it for name, it in known.items() if it is not None})
     try:
         with path.open("x", encoding="utf-8") as file:
             file.write(text)
