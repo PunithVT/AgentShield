@@ -3,7 +3,7 @@
 # The Python that uv manages also runs on older Linux systems. The system's own may not.
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
 API = Path(SPECPATH).parent / "src/bufferstop/api"
 if not (API / "page/index.html").is_file():
@@ -12,7 +12,7 @@ if not (API / "page/index.html").is_file():
 analysis = Analysis(
     ["program.py"],
     datas=[
-        (str(API / "page"), "bufferstop/api/page"),
+        *collect_data_files("bufferstop"),  # Everything but code, such as the page.
         # Alembic reads the migrations as source files.
         (str(API / "migrations/*.py"), "bufferstop/api/migrations"),
         (str(API / "migrations/versions/*.py"), "bufferstop/api/migrations/versions"),
