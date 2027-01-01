@@ -49,7 +49,8 @@ class LogFile:
             self.close()
             raise
 
-    async def append(self, entry: dict[str, Any]) -> None:
+    async def append(self, entry: dict[str, Any]) -> dict[str, Any]:
+        """Return the entry as it was written."""
         deadline = anyio.current_time() + LOCK_TIMEOUT
         while not self._try_lock():
             if anyio.current_time() > deadline:
@@ -63,6 +64,7 @@ class LogFile:
             self._write(line, size)
             self._last = Link(sealed["seq"], sealed["hash"])
             self._own = (size, line)
+            return sealed
         finally:
             self._unlock()
 

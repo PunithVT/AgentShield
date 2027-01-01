@@ -334,6 +334,27 @@ To notice later if the newest entries are removed, keep this checkpoint elsewher
 This shows that a log was changed, but does not prevent it. It does not help against someone who has
 the key or controls the gateway, because they can write false entries.
 
+## Send the log to your monitoring system
+
+Bufferstop can send a copy of every log entry to any system that accepts OpenTelemetry logs over
+HTTP with JSON, directly or through an OpenTelemetry Collector:
+
+```bash
+uv run bufferstop --policy policy.yaml --otlp-endpoint http://127.0.0.1:4318 -- your-server-command
+```
+
+With the web page, give `--otlp-endpoint` to `bufferstop-api` instead. Put a password or key for the
+monitoring system in `OTEL_EXPORTER_OTLP_HEADERS`, as `name=value`.
+
+Blocked calls arrive as warnings, with the tool, the rule and the session, but never the arguments'
+values. [What to watch for, and an example](docs/monitoring.md).
+
+- Sending never holds up or blocks a call. Up to 10,000 entries wait while the monitoring system is
+  down, and then new ones are skipped. Entries that wait when Bufferstop exits can be lost too. The
+  audit log itself stays complete.
+- Each copy has the entry's number and hash, so it also works as a
+  [checkpoint](#check-the-log-for-changes).
+
 ## The data-flow rule
 
 Each tool is labelled `untrusted`, `private` or `external`. Once a session has touched
@@ -497,7 +518,7 @@ Planned: LangGraph and Docker Compose. The rest is in use.
 | Tests and quality | pytest, Ruff, mypy, GitHub Actions | Tests, linting and types checked on every push |
 | Packaging | PyInstaller, Docker Compose | One file to install; the full demo with one command |
 
-Redis and OpenTelemetry are left out until there is a clear need.
+Redis is left out until there is a clear need.
 
 ## File structure
 
@@ -510,7 +531,7 @@ bufferstop/
 │   ├── policy/            # YAML format, drafts, decision engine and tool call chains
 │   ├── proxy/             # MCP proxy and tool lock
 │   ├── detectors/         # Secrets, personal data and prompt injection
-│   ├── audit/             # Audit log, to a file or the API, and the check for changes
+│   ├── audit/             # Audit log, to a file or the API, the check for changes and monitoring
 │   ├── approval.py        # Waits for a person's decision
 │   ├── stop.py            # Kill switch
 │   ├── watch.py           # Watch-only mode and its report
@@ -544,6 +565,7 @@ Planned: Docker files.
 - [x] **5c. Several tool servers** behind one gateway, sharing one session
 - [x] **5d. Easier start:** a drafted policy and a watch-only mode
 - [x] **5e. Tamper-evident log:** linked entries and a command that checks them
+- [x] **5f. Monitoring:** log entries as OpenTelemetry logs
 - [x] **6a. Process sandbox** for tool servers on Linux
 - [x] **6b. Single file to install**
 - [x] **7. Demos:** the five scenarios below, with a [video](docs/demo.mp4)
