@@ -5,6 +5,7 @@ from bufferstop.policy.schema import (
     PolicyError,
     ResultAction,
     load_policy,
+    read_yaml,
 )
 
 __all__ = [
@@ -15,4 +16,5 @@ __all__ = [
     "ResultAction",
     "RunningCall",
     "load_policy",
+    "read_yaml",
 ]

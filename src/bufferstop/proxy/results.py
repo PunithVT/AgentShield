@@ -5,6 +5,7 @@ from typing import Any
 from mcp.types import CallToolResult, Tool
 
 from bufferstop.detectors import find_in_value, redact_value
+from bufferstop.detectors.classifier import looks_like_injection
 from bufferstop.detectors.injection import find_injection_in_value
 from bufferstop.models import Action, Decision
 from bufferstop.policy import InjectionAction, PolicyEngine, ResultAction
@@ -33,6 +34,9 @@ def check_result(
                 f"for the agent: {_names(injection)}."
             )
             return result, Decision(action=Action.DENY, rule="injection_in_result", reason=reason)
+    elif look_for_injection and engine.injection.classifier and looks_like_injection(data):
+        engine.record_untrusted(tool)
+        injection = frozenset({"classifier"})
 
     denied = find_in_value(data, checks.get(ResultAction.DENY, frozenset()))
     if denied:

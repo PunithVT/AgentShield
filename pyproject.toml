@@ -29,18 +29,23 @@ bufferstop = "bufferstop.main:main"
 bufferstop-api = "bufferstop.api.main:main"
 
 [dependency-groups]
+binary = ["pyinstaller>=6.22"]
 dev = ["mypy", "pytest", "ruff", "types-PyYAML"]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build]
+# Git ignores the built page, but the package needs it.
+artifacts = ["src/bufferstop/api/page/"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/bufferstop"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tests"]
+pythonpath = ["tests", "examples"]
 
 [tool.ruff]
 line-length = 100
@@ -54,3 +59,4 @@ select = ["E", "F", "I", "B", "UP", "S"]
 [tool.mypy]
 strict = true
 files = ["src"]
+exclude = ["/migrations/"]  # Alembic loads these by path, not as modules.

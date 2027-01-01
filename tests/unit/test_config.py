@@ -39,7 +39,20 @@ def test_api_refuses_to_start_without_tables(
     monkeypatch.setenv("BUFFERSTOP_GATEWAY_TOKEN", A)
     monkeypatch.setenv("BUFFERSTOP_OPERATOR_TOKEN", B)
     assert server.main([]) == 2
-    assert "uv run alembic upgrade head" in capsys.readouterr().err
+    assert "--migrate" in capsys.readouterr().err
+
+
+def test_api_can_create_its_tables(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("BUFFERSTOP_DATABASE_URL", raising=False)
+    monkeypatch.setenv("BUFFERSTOP_GATEWAY_TOKEN", A)
+    monkeypatch.setenv("BUFFERSTOP_OPERATOR_TOKEN", B)
+    started = []
+    monkeypatch.setattr(server.uvicorn, "run", lambda app, **_: started.append(app))
+    assert server.main(["--migrate"]) == 0
+    assert server.main(["--migrate"]) == 0  # Nothing left to do.
+    assert server.main([]) == 0
+    assert len(started) == 3
 
 
 def test_settings_do_not_show_secrets() -> None:
@@ -73,7 +86,7 @@ def test_unsafe_api_urls_are_refused(url: str) -> None:
         ["--approval-timeout", "4"],
         ["--approval-timeout", "3601"],
         ["--approval-timeout", "soon"],
-        ["--env", "BUFFERSTOP_GATEWAY_TOKEN"],
+        ["--servers", "servers.yaml"],
         ["--api-url", "http://127.0.0.1:1", "--audit-log", "x.jsonl"],
     ],
 )
@@ -81,6 +94,15 @@ def test_gateway_refuses_bad_options(options: list[str], monkeypatch: pytest.Mon
     monkeypatch.setenv("BUFFERSTOP_GATEWAY_TOKEN", A)
     with pytest.raises(SystemExit):
         gateway.main(["--policy", "policies/default.yaml", *options, "--", "true"])
+
+
+def test_tool_server_never_gets_the_gateways_own_settings(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("BUFFERSTOP_GATEWAY_TOKEN", A)
+    options = ["--env", "BUFFERSTOP_GATEWAY_TOKEN", "--", "true"]
+    assert gateway.main(["--policy", "policies/default.yaml", *options]) == 2
+    assert "cannot be passed" in capsys.readouterr().err
 
 
 def test_api_refuses_a_bad_port() -> None:

@@ -19,13 +19,28 @@ class PolicyError(Exception):
 
 
 class ArgumentRule(BaseModel):
+    """Either a pattern that the value must match, or `any: true` for no restriction.
+
+    A pattern makes the argument required. `any` has to be written out, so that a forgotten
+    pattern is an error.
+    """
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    pattern: str
+    pattern: str | None = None
+    any: Literal[True] | None = None
+
+    @model_validator(mode="after")
+    def _must_choose_one(self) -> Self:
+        if (self.pattern is None) == (self.any is None):
+            raise ValueError("an argument needs either a pattern or 'any: true'")
+        return self
 
     @field_validator("pattern")
     @classmethod
-    def _must_compile(cls, value: str) -> str:
+    def _must_compile(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         try:
             re.compile(value)
         except re.error as exc:
@@ -38,6 +53,7 @@ class ToolRule(BaseModel):
 
     action: Action
     labels: frozenset[Label] = frozenset()
+    # If any argument is named here, calls with other arguments are denied.
     arguments: dict[str, ArgumentRule] = Field(default_factory=dict)
     # Sensitive data this tool is meant to receive, such as a password for a login tool.
     accepts: frozenset[Category] = frozenset()
@@ -152,6 +168,9 @@ class InjectionRule(BaseModel):
     in_tool_descriptions: Literal[InjectionAction.ALLOW, InjectionAction.MARK_UNTRUSTED] = (
         InjectionAction.MARK_UNTRUSTED
     )
+    # Also use the small model on results. It finds more than the rules and is wrong more
+    # often, so it only ever marks the session, even if in_results is deny.
+    classifier: bool = Field(default=True, strict=True)
 
 
 class RandomTextRule(BaseModel):
@@ -192,9 +211,8 @@ class Policy(BaseModel):
             raise ValueError("two chains have the same name")
         # An ordinary tool's result can also get these labels, when something is detected in it.
         detected = set()
-        if self.detection.injection != InjectionRule(
-            in_results=InjectionAction.ALLOW, in_tool_descriptions=InjectionAction.ALLOW
-        ):
+        injection = self.detection.injection
+        if {injection.in_results, injection.in_tool_descriptions} != {InjectionAction.ALLOW}:
             detected.add(Label.UNTRUSTED)
         if ResultAction.MARK_PRIVATE in (
             self.detection.secrets.in_results,
@@ -230,10 +248,13 @@ class _StrictLoader(yaml.SafeLoader):
         return super().construct_mapping(node, deep=deep)
 
 
+def read_yaml(path: Path) -> Any:
+    # _StrictLoader extends SafeLoader, so it cannot build arbitrary objects.
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=_StrictLoader)  # noqa: S506
+
+
 def load_policy(path: Path) -> Policy:
     try:
-        # _StrictLoader extends SafeLoader, so it cannot build arbitrary objects.
-        data = yaml.load(path.read_text(encoding="utf-8"), Loader=_StrictLoader)  # noqa: S506
-        return Policy.model_validate(data)
+        return Policy.model_validate(read_yaml(path))
     except (OSError, UnicodeError, TypeError, yaml.YAMLError, ValidationError) as exc:
         raise PolicyError(f"cannot load policy {path}: {exc}") from exc
