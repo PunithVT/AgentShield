@@ -30,6 +30,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from bufferstop.api_client import check_url
+from bufferstop.http_client import MAX_MESSAGE, LimitedClient
 from bufferstop.proxy.upstream import (
     ONLY_SERVER,
     DirectUpstream,
@@ -100,7 +101,7 @@ async def _connect(name: str, config: ServerConfig) -> AsyncIterator[Upstream]:
     headers = {}
     if config.token_env is not None:
         headers["Authorization"] = f"Bearer {os.environ[config.token_env]}"
-    async with httpx2.AsyncClient(
+    async with LimitedClient(
         headers=headers,
         timeout=httpx2.Timeout(30, read=300),
         # A proxy set in the environment must not see loopback traffic.
@@ -116,6 +117,7 @@ async def _connect(name: str, config: ServerConfig) -> AsyncIterator[Upstream]:
                 # One failed request must not end the gateway: a restart forgets the session's
                 # labels, so a tool server could use that to clear them.
                 keep_open_on_network_error=True,
+                max_sse_event_size=MAX_MESSAGE,
             )
             return Client(transport)
 
