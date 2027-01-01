@@ -10,10 +10,6 @@ from typing import Any, Literal
 from mcp.types import Tool
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from bufferstop.proxy.upstream import ToolClient
-
-_MAX_PAGES = 100
-
 
 class ToolLockError(Exception):
     """The lock file is missing or invalid, or the tools cannot be locked."""
@@ -54,18 +50,6 @@ class ToolLock:
 def describe(tool: Tool) -> dict[str, Any]:
     """Everything the agent is told about a tool."""
     return tool.model_dump(mode="json", by_alias=True, exclude_none=True)
-
-
-async def list_all(client: ToolClient) -> list[Tool]:
-    tools: list[Tool] = []
-    cursor = None
-    for _ in range(_MAX_PAGES):
-        page = await client.list_tools(cursor=cursor)
-        tools += page.tools
-        cursor = page.next_cursor
-        if cursor is None:
-            return tools
-    raise ToolLockError("the tool server lists too many pages of tools")
 
 
 def load_lock(path: Path) -> ToolLock:

@@ -1,6 +1,6 @@
-"""Connections to the tool server and from the agent."""
+"""Connections to the tool servers and from the agent."""
 
-import argparse
+import asyncio
 import codecs
 import hmac
 import logging
@@ -10,7 +10,7 @@ import site
 import socket
 import sys
 import threading
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,45 +30,76 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from bufferstop.api_client import check_url
-from bufferstop.proxy.upstream import DirectUpstream, ToolClient, Upstream
+from bufferstop.proxy.upstream import (
+    ONLY_SERVER,
+    DirectUpstream,
+    ToolClient,
+    ToolServers,
+    Upstream,
+)
 from bufferstop.sandbox import Sandbox
+from bufferstop.servers import ServerConfig, Servers
 from bufferstop.tokens import AGENT_TOKEN, ConfigError, read_token
 
 LOOPBACK = "127.0.0.1"
+_SLOW = 10  # Seconds before a server that is still starting is named.
 
 
 logger = logging.getLogger(__name__)
 
 
 class UpstreamError(Exception):
-    """The tool server could not be reached. The message holds nothing the server sent."""
+    """A tool server could not be reached. The message holds nothing the server sent."""
 
-    def __init__(self) -> None:
-        super().__init__("the tool server did not answer or closed the connection")
+    def __init__(self, server: str = ONLY_SERVER) -> None:
+        super().__init__(f"{describe(server)} did not answer or closed the connection")
+
+
+def describe(server: str) -> str:
+    return "the tool server" if server == ONLY_SERVER else f"the tool server '{server}'"
 
 
 @asynccontextmanager
-async def connect_upstream(args: argparse.Namespace) -> AsyncIterator[Upstream]:
+async def connect_servers(servers: Servers) -> AsyncIterator[ToolServers]:
+    """Connect to every tool server, or to none: a missing one is reported at the start."""
+    async with AsyncExitStack() as stack:
+        connected = {}
+        for name, server in servers.items():
+            # No time limit: the first start may have to download the server.
+            notice = asyncio.get_running_loop().call_later(
+                _SLOW, logger.warning, "Still waiting for %s to answer", describe(name)
+            )
+            try:
+                connected[name] = await stack.enter_async_context(_connect(name, server))
+            finally:
+                notice.cancel()
+        yield ToolServers(connected)
+
+
+@asynccontextmanager
+async def _connect(name: str, config: ServerConfig) -> AsyncIterator[Upstream]:
     """Start the tool server as a process, or connect to it over Streamable HTTP."""
-    if args.url is None:
-        command = _sandbox(args).wrap(args.command) if args.sandbox else args.command
+    if config.url is None:
+        command = list(config.command)
+        if config.sandbox is not None:
+            command = config.sandbox.wrap(command)
         server = StdioServerParameters(
             command=command[0],
             args=command[1:],
-            env={name: os.environ[name] for name in args.env},
+            env={name: os.environ[name] for name in config.env},
         )
-        if not args.sandbox:
-            async with _opened(Client(server)) as client:
+        if config.sandbox is None:
+            async with _opened(Client(server), name) as client:
                 yield DirectUpstream(client)
             return
         with _separate_errors() as errors:
-            async with _opened(Client(stdio_client(server, errlog=errors))) as client:
+            async with _opened(Client(stdio_client(server, errlog=errors)), name) as client:
                 yield DirectUpstream(client)
         return
-    url, loopback = check_url(args.url, "the tool server URL")
+    url, loopback = check_url(config.url, "the tool server URL")
     headers = {}
-    if args.url_token_env is not None:
-        headers["Authorization"] = f"Bearer {os.environ[args.url_token_env]}"
+    if config.token_env is not None:
+        headers["Authorization"] = f"Bearer {os.environ[config.token_env]}"
     async with httpx2.AsyncClient(
         headers=headers,
         timeout=httpx2.Timeout(30, read=300),
@@ -89,58 +120,79 @@ async def connect_upstream(args: argparse.Namespace) -> AsyncIterator[Upstream]:
             return Client(transport)
 
         async with anyio.create_task_group() as tasks:
-            upstream = HttpUpstream(connect, tasks)
+            upstream = HttpUpstream(connect, tasks, name)
             async with upstream.session():
                 pass  # Report a server that cannot be reached before serving the agent.
             yield upstream
             tasks.cancel_scope.cancel()
 
 
-def _sandbox(args: argparse.Namespace) -> Sandbox:
-    return Sandbox(tuple(args.allow_read), tuple(args.allow_write), args.allow_network)
+def check_servers(servers: Servers, files: Iterable[Path]) -> None:
+    """Report mistakes before anything is started. `files` are the gateway's own."""
+    own = tuple(files)
+    for name, server in servers.items():
+        others = [other for each, other in servers.items() if each != name]
+        try:
+            server.check()
+            if server.sandbox is not None:
+                server.sandbox.wrap(list(server.command))
+                _check_sandbox(server.sandbox, own, "--allow-write" if not name else "write")
+                _check_others(server.sandbox, others)
+        except ConfigError as exc:
+            if name == ONLY_SERVER:
+                raise
+            raise ConfigError(f"server '{name}': {exc}") from exc
 
 
-def check_sandbox(args: argparse.Namespace, audit_log: Path | None) -> None:
-    """Report mistakes before anything is started."""
-    if not args.sandbox:
-        return
-    sandbox = _sandbox(args)
-    sandbox.wrap(args.command)
+def _check_others(sandbox: Sandbox, others: Iterable[ServerConfig]) -> None:
+    """One server must not be able to take over another, which may be allowed more."""
+    for other in others:
+        for path in other.programs():
+            if sandbox.can_change(path) or sandbox.find_linked([str(path)]):
+                raise ConfigError(f"write must not include {path}, which starts another server")
+        shared = other.sandbox
+        for path in (*shared.read, *shared.write) if shared is not None else ():
+            if sandbox.can_replace(path):
+                # It could put a link there, which the next start would then share.
+                raise ConfigError(
+                    f"write must not hold {path}, which is shared with another server"
+                )
+
+
+def _check_sandbox(sandbox: Sandbox, files: tuple[Path, ...], option: str) -> None:
     package, library = Path(__file__).parent, Path(os.__file__).parent
-    own = (args.policy, args.tools_lock, args.stop_file, audit_log, package, library)
+    own = (*files, package, library)
     python = (sys.prefix, sys.base_prefix, sys.base_exec_prefix, sys.executable)
     for path in (*own, *map(Path, python)):
-        if path is not None and sandbox.can_change(path):
-            raise ConfigError(f"--allow-write must not include {path}, which protects the gateway")
+        if sandbox.can_change(path):
+            raise ConfigError(f"{option} must not include {path}, which protects the gateway")
     # The gateway runs the code in these folders. Without a virtual environment the prefix can
     # be /usr, which also holds ordinary data.
     code = [package.parent, library]
     if sys.prefix != sys.base_prefix:
         code.append(Path(sys.prefix))
     cache = [Path(sys.pycache_prefix)] if sys.pycache_prefix else []
-    for folder in args.allow_write:
+    for folder in sandbox.write:
         for path in code + cache:
             if Sandbox(write=(path,)).can_change(folder):
-                raise ConfigError(
-                    f"--allow-write must not be inside {path}, which the gateway runs"
-                )
+                raise ConfigError(f"{option} must not be inside {path}, which the gateway runs")
         if _hides_module(folder):
-            raise ConfigError(f"--allow-write {folder} would replace a Python module of that name")
+            raise ConfigError(f"{option} {folder} would replace a Python module of that name")
     modules = [file for module in [*sys.modules.values()] if (file := _file_of(module))]
     for name in (*sys.path, *modules, *map(str, cache), *_loaded_later()):
         if sandbox.can_change(Path(name)):
-            raise ConfigError(f"--allow-write must not include {name or '.'}, used by the gateway")
+            raise ConfigError(f"{option} must not include {name or '.'}, used by the gateway")
     # uv installs packages as hard links to its cache, so a file can have a second name.
-    files = [
+    names = [
         os.path.join(top, name)
         for path in code
         for top, _, names in os.walk(path)
         for name in names
     ]
-    files += [*modules, *(str(path) for path in own if path is not None)]
-    if linked := sandbox.find_linked(files):
+    names += [*modules, *map(str, own)]
+    if linked := sandbox.find_linked(names):
         raise ConfigError(
-            f"--allow-write includes {linked[1]}, which is the same file as {linked[0]}, used by "
+            f"{option} includes {linked[1]}, which is the same file as {linked[0]}, used by "
             "the gateway. uv links such files from its cache into every virtual environment."
         )
 
@@ -197,8 +249,11 @@ class HttpUpstream:
     The failed call is not repeated, because it may have had an effect. The next one works.
     """
 
-    def __init__(self, connect: Callable[[], Client], tasks: TaskGroup) -> None:
+    def __init__(
+        self, connect: Callable[[], Client], tasks: TaskGroup, name: str = ONLY_SERVER
+    ) -> None:
         self._connect = connect
+        self._name = name
         self._tasks = tasks
         self._lock = anyio.Lock()
         self._current: _Connection | None = None
@@ -236,14 +291,16 @@ class HttpUpstream:
         """Keep one connection open. It must be opened and closed by the same task."""
         connection = None
         try:
-            async with _opened(self._connect()) as client:
+            async with _opened(self._connect(), self._name) as client:
                 connection = _Connection(client)
                 task_status.started(connection)
                 await connection.done.wait()
         except Exception as exc:
             if connection is None:
                 raise
-            logger.warning("The connection to the tool server ended (%s)", type(exc).__name__)
+            logger.warning(
+                "The connection to %s ended (%s)", describe(self._name), type(exc).__name__
+            )
             self._retire(connection)
 
 
@@ -256,7 +313,7 @@ class _Connection:
 
 
 @asynccontextmanager
-async def _opened(client: Client) -> AsyncIterator[Client]:
+async def _opened(client: Client, name: str) -> AsyncIterator[Client]:
     """Like the client's own context, but a failed handshake raises UpstreamError or OSError."""
     async with AsyncExitStack() as stack:
         try:
@@ -264,7 +321,7 @@ async def _opened(client: Client) -> AsyncIterator[Client]:
         except OSError:
             raise
         except Exception:  # Also malformed answers, whose errors quote the server.
-            raise UpstreamError from None
+            raise UpstreamError(name) from None
         yield opened
 
 

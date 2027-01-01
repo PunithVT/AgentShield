@@ -86,7 +86,7 @@ def test_unsafe_api_urls_are_refused(url: str) -> None:
         ["--approval-timeout", "4"],
         ["--approval-timeout", "3601"],
         ["--approval-timeout", "soon"],
-        ["--env", "BUFFERSTOP_GATEWAY_TOKEN"],
+        ["--servers", "servers.yaml"],
         ["--api-url", "http://127.0.0.1:1", "--audit-log", "x.jsonl"],
     ],
 )
@@ -94,6 +94,15 @@ def test_gateway_refuses_bad_options(options: list[str], monkeypatch: pytest.Mon
     monkeypatch.setenv("BUFFERSTOP_GATEWAY_TOKEN", A)
     with pytest.raises(SystemExit):
         gateway.main(["--policy", "policies/default.yaml", *options, "--", "true"])
+
+
+def test_tool_server_never_gets_the_gateways_own_settings(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("BUFFERSTOP_GATEWAY_TOKEN", A)
+    options = ["--env", "BUFFERSTOP_GATEWAY_TOKEN", "--", "true"]
+    assert gateway.main(["--policy", "policies/default.yaml", *options]) == 2
+    assert "cannot be passed" in capsys.readouterr().err
 
 
 def test_api_refuses_a_bad_port() -> None:

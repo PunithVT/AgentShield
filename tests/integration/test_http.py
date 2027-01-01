@@ -142,8 +142,8 @@ def run(tmp_path: Path, *options: str, **env: str) -> subprocess.CompletedProces
 @pytest.mark.parametrize(
     ("options", "message"),
     [
-        ([], "either a tool server command or --url"),
-        (["--url", "https://a.example/mcp", "--", "cmd"], "either a tool server command or --url"),
+        ([], "give one of: a tool server command"),
+        (["--url", "https://a.example/mcp", "--", "cmd"], "give one of: a tool server command"),
         (["--url", "http://a.example/mcp"], "must use https://"),
         (["--url", "https://u:hunter2@a.example/mcp"], "must not contain credentials"),
         (["--url", "https://a.example/mcp", "--env", "PATH"], "--env only works"),
