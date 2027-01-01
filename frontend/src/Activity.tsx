@@ -12,7 +12,7 @@ import { describeError, type Action, type Api, type AuditEvent, type EventPage }
 import { addNewest, addOlder, EMPTY_LOG, loadNewest, MAX_ROWS, type EventLog } from "./events";
 import { formatTime, plural } from "./format";
 import { WarningIcon } from "./icons";
-import { ACTION_NAMES, ActionLabel, SessionId } from "./labels";
+import { ACTION_NAMES, EventLabel, SessionId } from "./labels";
 import { ServerText } from "./ServerText";
 import { StatusLine } from "./StatusLine";
 import { usePoll } from "./usePoll";
@@ -232,7 +232,7 @@ const EventRow = memo(function EventRow({ event, today }: { event: AuditEvent; t
         <time dateTime={event.time}>{formatTime(event.time, today)}</time>
       </td>
       <td role="cell" className="what">
-        <ActionLabel action={event.action} />
+        <EventLabel event={event} />
       </td>
       <td role="cell" className="which">
         <span className="tool">

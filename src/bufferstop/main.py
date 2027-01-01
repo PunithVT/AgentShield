@@ -5,6 +5,7 @@ import asyncio
 import logging
 import os
 import sys
+from collections.abc import Coroutine
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
@@ -19,9 +20,11 @@ from bufferstop.api_client import ApiClient
 from bufferstop.approval import MAX_TIMEOUT, MIN_TIMEOUT, ApiApprover, Approver
 from bufferstop.audit import ApiAuditLog, AuditLog, JsonlAuditLog
 from bufferstop.policy import Policy, PolicyEngine, PolicyError, load_policy
+from bufferstop.policy.draft import draft_policy
 from bufferstop.proxy import create_proxy
 from bufferstop.proxy.results import check_description
 from bufferstop.proxy.tool_lock import ToolLock, ToolLockError, load_lock, save_lock
+from bufferstop.proxy.upstream import ListingError
 from bufferstop.servers import Servers, check_names, from_options, load_servers
 from bufferstop.stop import ApiStop, StopFile, StopSwitch
 from bufferstop.text import clean
@@ -34,6 +37,7 @@ from bufferstop.transport import (
     describe,
     serve_agent,
 )
+from bufferstop.watch import report
 
 DEFAULT_AUDIT_LOG = Path("bufferstop-audit.jsonl")
 _LIST_ERRORS = (UpstreamError, MCPError, httpx2.HTTPError, ToolLockError, ValidationError)
@@ -44,7 +48,24 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         prog="bufferstop", description="Run MCP tool servers behind a security policy."
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {version('bufferstop')}")
-    parser.add_argument("--policy", type=Path, required=True, help="YAML policy file")
+    parser.add_argument("--policy", type=Path, metavar="FILE", help="YAML policy file")
+    parser.add_argument(
+        "--draft-policy",
+        type=Path,
+        metavar="FILE",
+        help="write a first policy for the server's tools to a new file, then exit",
+    )
+    parser.add_argument(
+        "--watch",
+        action="store_true",
+        help="only log what the policy would block. This gives no protection",
+    )
+    parser.add_argument(
+        "--watch-report",
+        type=Path,
+        metavar="FILE",
+        help="sum up what --watch wrote to this audit file, then exit",
+    )
     parser.add_argument(
         "--audit-log",
         type=Path,
@@ -132,6 +153,16 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("command", nargs="*", help="tool server command, after --")
     args = parser.parse_args(argv)
+    if sum(path is not None for path in (args.policy, args.draft_policy, args.watch_report)) != 1:
+        parser.error("give one of: --policy, --draft-policy or --watch-report")
+    if args.watch_report is not None:
+        if args.command or args.url is not None or args.servers is not None:
+            parser.error("--watch-report needs no tool server")
+        return args
+    if args.watch and (args.draft_policy is not None or args.update_lock):
+        parser.error("--watch does not work with --draft-policy or --update-lock")
+    if args.draft_policy is not None and args.tools_lock is not None:
+        parser.error("write the tool lock after you have reviewed the policy")
     if args.api_url is not None and args.audit_log is not None:
         parser.error("use --audit-log or --api-url, not both")
     if sum((args.url is not None, bool(args.command), args.servers is not None)) != 1:
@@ -160,12 +191,13 @@ def _port(value: str) -> int:
     return port
 
 
-def _load_servers(args: argparse.Namespace, policy: Policy) -> Servers:
+def _load_servers(args: argparse.Namespace, policy: Policy | None) -> Servers:
     """Read which servers to use, and report mistakes before anything is started."""
     servers = from_options(args) if args.servers is None else load_servers(args.servers)
-    check_names(policy, servers)
-    files = [args.policy, args.servers, args.tools_lock, args.stop_file]
-    if args.api_url is None and not args.update_lock:
+    if policy is not None:
+        check_names(policy, servers)
+    files = [args.policy, args.draft_policy, args.servers, args.tools_lock, args.stop_file]
+    if args.api_url is None and not args.update_lock and policy is not None:
         files.append(args.audit_log or DEFAULT_AUDIT_LOG)
     check_servers(servers, [file for file in files if file is not None])
     if args.listen is not None:
@@ -180,25 +212,42 @@ def _approval_timeout(value: str) -> int:
     return seconds
 
 
-async def _update_lock(args: argparse.Namespace, policy: Policy, servers: Servers) -> None:
-    engine = PolicyEngine(policy)
+async def _list_tools(servers: Servers) -> list[Tool]:
     tools: list[Tool] | None = None
     failed: list[str] = []
     problem = ""
     try:
         async with connect_servers(servers) as upstream:
-            listed, errors = await upstream.list_tools()
+            tools, errors = await upstream.list_tools()
             failed = [*errors]
-            tools = [tool for tool in listed if engine.is_visible(tool.name)]
     except* _LIST_ERRORS as group:  # The client can wrap errors in a group.
         logging.getLogger(__name__).debug("Listing failed", exc_info=group)
         first = _first(group)
         problem = str(first if isinstance(first, UpstreamError) else UpstreamError())
     if failed:
         # Leaving its tools out would block them all, and would look like a reviewed change.
-        raise ToolLockError(f"{describe(failed[0])} failed to list its tools")
+        raise ListingError(f"{describe(failed[0])} failed to list its tools")
     if tools is None:
-        raise ToolLockError(f"the tool server failed to list its tools: {problem}")
+        raise ListingError(f"the tool server failed to list its tools: {problem}")
+    return tools
+
+
+async def _draft_policy(path: Path, servers: Servers) -> None:
+    tools = await _list_tools(servers)
+    text = draft_policy(tools, servers)
+    try:
+        with path.open("x", encoding="utf-8") as file:
+            file.write(text)
+    except FileExistsError:
+        raise PolicyError(f"{path} already exists, so it was left as it is") from None
+    print(f"Drafted a policy for {len(tools)} tools in {path}. Review it, then use it with:")
+    print(f"  --policy {path} --watch   to log what it would block, without blocking anything")
+    print(f"  --policy {path}           to enforce it")
+
+
+async def _update_lock(args: argparse.Namespace, policy: Policy, servers: Servers) -> None:
+    engine = PolicyEngine(policy)
+    tools = [tool for tool in await _list_tools(servers) if engine.is_visible(tool.name)]
     save_lock(args.tools_lock, tools)
     print(f"Locked {len(tools)} tools in {args.tools_lock}. Review the file before you use it.")
     for tool in tools:
@@ -219,7 +268,13 @@ async def _serve(
         switches = (*switches, StopFile(args.stop_file))
     async with connect_servers(servers) as upstream:
         proxy = create_proxy(
-            upstream, PolicyEngine(policy), audit, approver, lock=lock, switches=switches
+            upstream,
+            PolicyEngine(policy),
+            audit,
+            approver,
+            lock=lock,
+            switches=switches,
+            watch=args.watch,
         )
         await serve_agent(proxy, args.listen)
 
@@ -253,9 +308,9 @@ async def _serve_with_api(
         await client.close()
 
 
-def _run_update(args: argparse.Namespace, policy: Policy, servers: Servers) -> int:
+def _run_once(work: Coroutine[Any, Any, None]) -> int:
     try:
-        asyncio.run(_update_lock(args, policy, servers))
+        asyncio.run(work)
     except KeyboardInterrupt:
         return 130
     return 0
@@ -267,10 +322,20 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
     session = uuid4().hex
     try:
+        if args.watch_report is not None:
+            print(report(args.watch_report))
+            return 0
+        if args.draft_policy is not None:
+            if args.draft_policy.exists():
+                raise PolicyError(f"{args.draft_policy} already exists, so it was left as it is")
+            servers = _load_servers(args, None)
+            return _run_once(_draft_policy(args.draft_policy, servers))
         policy = load_policy(args.policy)
         servers = _load_servers(args, policy)
         if args.update_lock:
-            return _run_update(args, policy, servers)
+            return _run_once(_update_lock(args, policy, servers))
+        if args.watch:
+            print("bufferstop: watch only, nothing in the policy is enforced", file=sys.stderr)
         lock = load_lock(args.tools_lock) if args.tools_lock is not None else None
         if args.api_url is not None:
             client = ApiClient(args.api_url, read_token(os.environ, GATEWAY_TOKEN))
@@ -281,9 +346,9 @@ def main(argv: list[str] | None = None) -> int:
                 policy,
                 servers,
                 lock,
-                JsonlAuditLog(args.audit_log or DEFAULT_AUDIT_LOG, session),
+                JsonlAuditLog(args.audit_log or DEFAULT_AUDIT_LOG, session, watch=args.watch),
             )
-    except (PolicyError, ToolLockError, ConfigError, OSError) as exc:
+    except (PolicyError, ToolLockError, ConfigError, ListingError, OSError) as exc:
         print(f"bufferstop: {exc}", file=sys.stderr)
         return 2
     problem = ""

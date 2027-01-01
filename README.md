@@ -22,7 +22,8 @@ is blocked. No LLM or API key is needed, and all data is fake.
 
 Four more [demo scenarios](#demo-scenarios) are in the [87-second video](docs/demo.mp4) (no sound).
 
-To protect your own MCP server, write a policy like [policies/default.yaml](policies/default.yaml) and run:
+To protect your own MCP server, [draft a policy](#start-with-a-drafted-policy) or write one like
+[policies/default.yaml](policies/default.yaml), then run:
 
 ```bash
 uv run bufferstop --policy policy.yaml -- your-server-command
@@ -30,6 +31,44 @@ uv run bufferstop --policy policy.yaml -- your-server-command
 
 The tool server does not inherit your environment variables. Pass the ones it needs
 with `--env NAME`.
+
+### Start with a drafted policy
+
+Bufferstop can write a first policy from your server's list of tools. It does not call any tool:
+
+```bash
+uv run bufferstop --draft-policy policy.yaml -- your-server-command
+```
+
+Review the file, above all the lines marked `CHECK`. The labels are guesses from the names of the
+tools and their arguments. Where a name leaves doubt the draft is strict, so expect to loosen it. A
+server can choose misleading names, so a draft is no proof that a tool is harmless.
+
+Then put the gateway in front of your agent with `--watch` and work as usual. It logs what the
+policy would do and does not block anything:
+
+```bash
+uv run bufferstop --policy policy.yaml --watch -- your-server-command
+uv run bufferstop --watch-report bufferstop-audit.jsonl
+```
+
+```text
+Watched 1 session, 5 log entries.
+With this policy enforced:
+
+    2 x  send_email: would be blocked (data_flow)
+         This session has handled untrusted content and private data, so sending data externally is restricted.
+```
+
+Correct the policy, and remove `--watch` when the report shows only calls that should be stopped.
+
+- **Watching gives no protection.** Denied tools run, secrets are passed on and nobody is asked for
+  approval. Only the [kill switch](#stop-everything), the limit of 100 calls at once and a failure
+  of the gateway itself, such as a full disk, still stop a call.
+- The report takes it that a person approves each request, and that a blocked call has no effect on
+  later ones. Once the policy is enforced, the agent may act differently.
+- `--draft-policy` and `--watch` also work with `--url` and `--servers`. With `--api-url`, the
+  activity page shows the watched calls instead of the report.
 
 ### Over HTTP
 
@@ -356,12 +395,13 @@ bufferstop/
 │   ├── main.py            # Command line
 │   ├── servers.py         # Which tool servers to start or connect to
 │   ├── models.py          # Shared types: Action, Label, ToolCall, Decision
-│   ├── policy/            # YAML format, decision engine and tool call chains
+│   ├── policy/            # YAML format, drafts, decision engine and tool call chains
 │   ├── proxy/             # MCP proxy and tool lock
 │   ├── detectors/         # Secrets, personal data and prompt injection
 │   ├── audit/             # Audit log, to a file or the API
 │   ├── approval.py        # Waits for a person's decision
 │   ├── stop.py            # Kill switch
+│   ├── watch.py           # Watch-only mode and its report
 │   ├── sandbox.py         # Limits what a tool server can reach
 │   ├── transport.py       # Connections over stdio and HTTP
 │   └── api/               # FastAPI service, database and its Alembic migrations
@@ -389,6 +429,7 @@ Planned: Docker files.
 - [x] **5a. Streamable HTTP:** for tool servers and agents
 - [ ] **5b. WebSocket**
 - [x] **5c. Several tool servers** behind one gateway, sharing one session
+- [x] **5d. Easier start:** a drafted policy and a watch-only mode
 - [x] **6a. Process sandbox** for tool servers on Linux
 - [x] **6b. Single file to install**
 - [x] **7. Demos:** the five scenarios below, with a [video](docs/demo.mp4)
