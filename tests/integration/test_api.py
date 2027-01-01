@@ -236,6 +236,29 @@ def test_expired_approval(api: TestClient, clock: Clock, engine: Engine, first_u
     assert decide(api, approval_id).status_code == 409
 
 
+def test_expired_arguments_are_erased_without_any_request(
+    api: TestClient, clock: Clock, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("bufferstop.api.app.EXPIRE_INTERVAL", 0.01)
+    expire, failures = Store.expire_old, [RuntimeError("hunter2")]
+
+    def fail_once(store: Store) -> None:
+        if failures:
+            raise failures.pop()
+        expire(store)
+
+    monkeypatch.setattr(Store, "expire_old", fail_once)
+    with api:  # Runs the application's background work.
+        ask(api)
+        assert stored_arguments(engine) == [APPROVAL["arguments"]]
+        clock.advance(60)
+        deadline = time.monotonic() + 10
+        while stored_arguments(engine) != [None] and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert stored_arguments(engine) == [None]
+    assert not failures
+
+
 def test_approval_can_be_decided_just_before_it_expires(api: TestClient, clock: Clock) -> None:
     approval_id = ask(api)
     clock.advance(59.999)

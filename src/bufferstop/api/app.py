@@ -1,7 +1,10 @@
 """The HTTP API: gateways send events and approvals, operators read and decide."""
 
+import asyncio
 import hmac
-from collections.abc import Callable, Coroutine
+import logging
+from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any
@@ -45,6 +48,9 @@ from bufferstop.models import Action
 # src/bufferstop/api/app.py is three folders below the root of a source checkout.
 FRONTEND = Path(__file__).resolve().parents[3] / "frontend/dist"
 MAX_ID = 2**63 - 1
+EXPIRE_INTERVAL = 30.0  # Seconds between two searches for overdue approvals.
+
+logger = logging.getLogger(__name__)
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
@@ -63,7 +69,18 @@ def create_app(
 ) -> FastAPI:
     engine = connect(settings.database_url)
     store = Store(engine, clock)
-    app = FastAPI(title="Bufferstop", docs_url=None, redoc_url=None, openapi_url=None)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        task = asyncio.create_task(_expire_regularly(store))
+        yield
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+    app = FastAPI(
+        title="Bufferstop", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
+    )
     app.state.engine = engine
     app.add_middleware(_SecurityHeaders)
     app.add_exception_handler(RequestValidationError, _invalid_request)
@@ -80,6 +97,17 @@ def create_app(
     if frontend.is_dir():
         app.mount("/", _Frontend(directory=frontend, html=True))
     return app
+
+
+async def _expire_regularly(store: Store) -> None:
+    """Erase overdue arguments when no request does. The first time is at the start."""
+    while True:
+        try:
+            await asyncio.to_thread(store.expire_old)
+        except Exception as exc:
+            # Only the type: messages can quote the database URL or a query.
+            logger.error("Could not expire old approvals (%s)", type(exc).__name__)
+        await asyncio.sleep(EXPIRE_INTERVAL)
 
 
 def _gateway_routes(store: Store, token: str) -> APIRouter:
