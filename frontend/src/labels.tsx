@@ -1,4 +1,4 @@
-import type { Action, ApprovalStatus, AuditEvent } from "./api";
+import type { Action, ApprovalStatus, AuditEvent, DrillState } from "./api";
 import { shortenSession } from "./format";
 import { CheckIcon, ClockIcon, CrossIcon, WarningIcon } from "./icons";
 import { ServerText } from "./ServerText";
@@ -33,6 +33,29 @@ export function OutcomeLabel({ status }: { status: ApprovalStatus }) {
       return (
         <span className="label waiting">
           <ClockIcon /> Waiting
+        </span>
+      );
+  }
+}
+
+export function DrillLabel({ drill }: { drill: DrillState }) {
+  switch (drill) {
+    case "caught":
+      return (
+        <span className="label good">
+          <CheckIcon /> Drill caught
+        </span>
+      );
+    case "missed":
+      return (
+        <span className="label bad">
+          <CrossIcon /> Drill missed
+        </span>
+      );
+    case "unanswered":
+      return (
+        <span className="label">
+          <ClockIcon /> Drill expired
         </span>
       );
   }

@@ -24,6 +24,7 @@ from bufferstop.api.schemas import (
     Approval,
     ApprovalList,
     ApprovalState,
+    DrillScore,
     Event,
     EventPage,
     Name,
@@ -40,6 +41,7 @@ from bufferstop.api.store import (
     NotPendingError,
     Store,
     TooManyPendingError,
+    TooSoonError,
     utc_now,
 )
 from bufferstop.approval import ApprovalStatus
@@ -65,9 +67,12 @@ def create_app(
     settings: Settings,
     clock: Callable[[], datetime] = utc_now,
     frontend: Path = FRONTEND,
+    store: Store | None = None,
 ) -> FastAPI:
-    engine = connect(settings.database_url)
-    store = Store(engine, clock)
+    """`store` replaces the one that the database and drill settings would give."""
+    if store is None:
+        engine = connect(settings.database_url)
+        store = Store(engine, clock, drill_every=settings.drill_every)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -80,7 +85,7 @@ def create_app(
     app = FastAPI(
         title="Bufferstop", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
     )
-    app.state.engine = engine
+    app.state.engine = store.engine
     app.add_middleware(_SecurityHeaders)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.add_exception_handler(Exception, _server_error)
@@ -180,6 +185,12 @@ def _operator_routes(store: Store, token: str) -> APIRouter:
             raise HTTPException(404, "Unknown approval") from None
         except NotPendingError:
             raise HTTPException(409, "The approval is no longer pending") from None
+        except TooSoonError:
+            raise HTTPException(429, "Approving is slowed down after a missed drill") from None
+
+    @router.get("/drills")
+    def get_drill_score() -> DrillScore:
+        return store.drill_score()
 
     @router.get("/events")
     def list_events(

@@ -83,6 +83,7 @@ ROUTES = [
     ("GET", "/api/gateway/stop", GATEWAY),
     ("GET", "/api/stop", OPERATOR),
     ("PUT", "/api/stop", OPERATOR),
+    ("GET", "/api/drills", OPERATOR),
 ]
 
 

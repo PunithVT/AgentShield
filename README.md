@@ -171,6 +171,40 @@ the database to an agent. An agent that runs as your user and can read your file
 Arguments are erased once a request is decided or withdrawn, and within a minute after it expires.
 If the API is not running at that time, they are erased when it next starts.
 
+## Approval drills
+
+Bufferstop assumes the model can be tricked. Drills assume the person approving can be too. In
+[a test with 1,053 people](https://claude.com/blog/auto-mode-default-in-claude-code), only 13.6%
+stopped a clearly dangerous request from an AI agent, and about 5% did after 50 earlier prompts.
+
+Airports keep screeners alert by adding pictures of fake weapons to the X-ray images. Drills do the
+same for approvals: now and then, a copy of a real request appears with one dangerous change, such as
+`ana@examp1e.com` instead of `ana@example.com`. Try it, with a scripted agent and fake data:
+
+```bash
+(cd frontend && npm ci && npm run build)
+uv run python examples/approval_drill.py
+```
+
+To turn drills on, set `BUFFERSTOP_DRILL_EVERY=20` in `.env` for about one drill per 20 requests, and
+start the API with `--migrate` once.
+
+- **Nothing can run.** No gateway waits for a drill, so approving one has no effect.
+- **Deny it, and you caught it.** The page then shows what was changed, and your score for 30 days.
+- **Approve it, and approving slows down.** Each request then has to be open for 10 seconds (or half
+  its time limit, if shorter), counted from your previous decision, before it can be approved. The
+  API enforces this. It ends when you catch a drill, or after a day. Denying is never slowed down.
+
+**Limits**
+
+- Drills change email addresses, web addresses, file paths, commands, and SQL with a `WHERE`. Tools
+  without any of these get no drills.
+- A drill keeps a copy of the request's arguments after the real request is decided, for up to 35
+  minutes until it is shown, and then until it is answered or expires.
+- Real requests can look wrong too, so do not treat a strange one as "only a drill". Deny both.
+- The score belongs to the page, not to a person: everyone with the operator token shares it.
+- We have not measured how much drills improve attention.
+
 ## Install a single file
 
 One program holds both commands, the web page and Python itself. The computer that runs it needs
@@ -430,6 +464,7 @@ Planned: Docker files.
 - [x] **3b. Kill switch, tool lock and tool call chains**
 - [x] **3c. Injection classifier:** a small model for what the rules miss
 - [x] **4. Evaluation:** attack dataset with published results, including misses
+- [x] **4b. Approval drills:** made-up requests that test the person approving
 - [x] **5a. Streamable HTTP:** for tool servers and agents
 - [ ] **5b. WebSocket**
 - [x] **5c. Several tool servers** behind one gateway, sharing one session
