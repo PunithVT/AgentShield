@@ -7,8 +7,21 @@ then the page.
 
 **Headline:** Assume the prompt injection works. Stop the damage anyway.
 
-**Subheading:** Bufferstop sits between AI agents and their tools. It does not rely
-on spotting every attack. It blocks the dangerous action itself.
+**Subheading:** Bufferstop is an open-source security gateway between AI agents and their
+MCP tools. It does not rely on spotting every attack. It blocks the dangerous action itself.
+
+## Search
+
+"Bufferstop" alone is also a railway term, so the name always appears with what it does.
+
+| Page | Searches it should answer |
+| --- | --- |
+| `index.html` | bufferstop mcp, open-source MCP security gateway |
+| `lethal-trifecta.html` | lethal trifecta MCP, stop AI agent data exfiltration |
+| `secure-mcp-server.html` | how to secure an MCP server, MCP gateway setup |
+
+Each page has its own title, description and canonical address, and is listed in `sitemap.xml`.
+A test checks this. Add a page only when it answers a real question; thin pages do harm.
 
 ## Why detection alone is not enough
 

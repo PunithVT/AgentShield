@@ -1,9 +1,13 @@
 # Bufferstop
 
-A security gateway that sits between AI agents and their tools.
+An open-source MCP security gateway that sits between AI agents and their tools.
 
 Bufferstop assumes the model can be tricked. It enforces permissions outside
 the model, inspects data going in and out, and logs every decision.
+
+[Website](https://punithvt.github.io/bufferstop/) ·
+[The lethal trifecta, and how to stop it](https://punithvt.github.io/bufferstop/lethal-trifecta.html) ·
+[Protect your MCP server](https://punithvt.github.io/bufferstop/secure-mcp-server.html)
 
 > **Status:** early development, not ready for production. The MCP proxy, YAML policy,
 > data-flow rule, human approvals, kill switch, tool lock, sandbox, audit log, and checks for secrets,
