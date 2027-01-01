@@ -118,6 +118,14 @@ def test_withheld_result_is_passed_on() -> None:
     watch(scenario, detection={"secrets": {"in_results": "deny"}})
 
 
+def test_large_result_is_passed_on() -> None:
+    async def scenario(agent: Client, log: Log, stop: Stop, tools: list[Tool]) -> None:
+        assert await call(agent, "config") == f"key {KEY}"
+        assert log.events[-1] == ("config", "would_deny:result_too_large")
+
+    watch(scenario, result_size={"text": 5})
+
+
 def test_chains_and_changed_tools_are_only_reported() -> None:
     async def scenario(agent: Client, log: Log, stop: Stop, tools: list[Tool]) -> None:
         await agent.list_tools()

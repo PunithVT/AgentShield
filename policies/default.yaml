@@ -64,6 +64,12 @@ detection:
   random_text:
     in_arguments: require_approval
 
+# A result with more characters than this is withheld. files is for images and other
+# encoded files. A tool can have its own result_size. These are the defaults.
+result_size:
+  text: 200000
+  files: 10000000
+
 tools:
   read_document:
     action: allow

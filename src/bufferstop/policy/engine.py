@@ -12,7 +12,7 @@ from bufferstop.detectors.scan import SECRET_KINDS
 from bufferstop.models import Action, Decision, Label, ToolCall
 from bufferstop.policy.chains import ChainProgress
 from bufferstop.policy.destinations import is_left_out, is_trusted
-from bufferstop.policy.schema import InjectionRule, Policy, ResultAction, ToolRule
+from bufferstop.policy.schema import InjectionRule, Policy, ResultAction, ResultSize, ToolRule
 
 
 class PolicyEngine:
@@ -218,6 +218,12 @@ class PolicyEngine:
     @property
     def injection(self) -> InjectionRule:
         return self._policy.detection.injection
+
+    def result_size(self, tool: str) -> ResultSize:
+        """The limits for a result of this tool."""
+        rule = self._policy.tools.get(tool)
+        own = rule.result_size.model_dump(exclude_none=True) if rule is not None else {}
+        return self._policy.result_size.model_copy(update=own)
 
     def result_checks(self) -> dict[ResultAction, frozenset[str]]:
         """Which kinds of sensitive data to look for in results, by what to do with them."""
