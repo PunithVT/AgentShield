@@ -21,6 +21,10 @@ def make_engine(flow: str = "deny") -> PolicyEngine:
                     "refund": {"action": "require_approval"},
                     "delete": {"action": "deny"},
                     "lookup": {"action": "allow", "arguments": {"id": {"pattern": "C-[0-9]+"}}},
+                    "note": {
+                        "action": "allow",
+                        "arguments": {"to": {"pattern": "team"}, "text": {"any": True}},
+                    },
                 },
             }
         )
@@ -64,6 +68,25 @@ def test_matching_argument_is_allowed(value: Any) -> None:
 def test_other_arguments_are_denied(arguments: dict[str, Any]) -> None:
     decision = make_engine().evaluate(ToolCall(name="lookup", arguments=arguments))
     assert decision.rule == "argument_not_allowed"
+
+
+@pytest.mark.parametrize("extra", [{}, {"text": "a\nb"}, {"text": 1}, {"text": None}])
+def test_argument_with_any_value_is_allowed(extra: dict[str, Any]) -> None:
+    call = ToolCall(name="note", arguments={"to": "team"} | extra)
+    assert make_engine().evaluate(call).action is Action.ALLOW
+
+
+@pytest.mark.parametrize("name", ["cc", "TO", "to ", "hunter2"])
+def test_argument_that_the_policy_does_not_name_is_denied(name: str) -> None:
+    call = ToolCall(name="note", arguments={"to": "team", name: "team"})
+    decision = make_engine().evaluate(call)
+    assert (decision.action, decision.rule) == (Action.DENY, "argument_not_allowed")
+    assert "hunter2" not in decision.reason
+
+
+def test_tool_without_argument_rules_takes_any_argument() -> None:
+    call = ToolCall(name="web", arguments={"url": "https://example.com"})
+    assert make_engine().evaluate(call).action is Action.ALLOW
 
 
 def test_reason_does_not_leak_the_argument_value() -> None:

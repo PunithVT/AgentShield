@@ -4,6 +4,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from alembic import command
+from alembic.config import Config
+from alembic.util import CommandError
 from sqlalchemy import (
     JSON,
     BigInteger,
@@ -25,6 +28,8 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
 
 from bufferstop.tokens import ConfigError
+
+MIGRATIONS = Path(__file__).resolve().parent / "migrations"
 
 
 class UtcDateTime(TypeDecorator[datetime]):
@@ -128,6 +133,17 @@ def connect(url: str) -> Engine:
     if sqlite:
         event.listen(engine, "connect", overwrite_erased_data)
     return engine
+
+
+def migrate() -> None:
+    """Create or update the tables in the database that the environment names."""
+    config = Config()
+    # A "%" would otherwise start a reference to another setting.
+    config.set_main_option("script_location", str(MIGRATIONS).replace("%", "%%"))
+    try:
+        command.upgrade(config, "head")
+    except CommandError as exc:
+        raise ConfigError(str(exc)) from None
 
 
 def has_tables(engine: Engine) -> bool:

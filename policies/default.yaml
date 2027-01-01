@@ -5,7 +5,9 @@
 #            private   = returns sensitive data
 #            external  = can send data out
 #            destructive = changes or deletes something, or runs code
-# arguments: regular expressions that must match the whole value
+# arguments: limits on the arguments. Once one is named, calls with unnamed ones are denied
+#            pattern: "..." = regular expression that must match the whole value
+#            any: true      = allowed with any value, or left out
 # accepts:   secrets | personal_data, for a tool that is meant to receive them
 version: 1
 
@@ -49,6 +51,9 @@ detection:
   injection:
     in_results: mark_untrusted
     in_tool_descriptions: mark_untrusted
+    # A small model that finds more attacks in results, with more false alarms. It
+    # never blocks a result; it only marks the session as untrusted.
+    classifier: true
   # Text that looks random, like a key in an unknown format. Only checked for
   # external tools once the session has private data.
   # in_arguments: allow | deny | require_approval

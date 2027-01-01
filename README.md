@@ -48,6 +48,20 @@ this machine can connect.
 Run one gateway for each agent. Everyone who connects to a gateway shares one session, and it keeps
 its `untrusted` and `private` marks until the gateway restarts.
 
+### Limit the arguments
+
+A tool can be limited to certain arguments and values. Once you name one argument, a call with any
+argument you did not name is blocked. Otherwise a limit on `to` could be avoided with `cc`:
+
+```yaml
+  send_email:
+    action: allow
+    labels: [external]
+    arguments:
+      to: {pattern: "[a-z.]+@example\\.com"}    # Required, and the whole value must match.
+      body: {any: true}                         # Allowed with any value, or left out.
+```
+
 ## Approve calls from a web page
 
 Tools marked `require_approval` can wait for a person. You need Node 20.19 or later to build the page.
@@ -57,8 +71,7 @@ Tools marked `require_approval` can wait for a person. You need Node 20.19 or la
 
    ```bash
    (cd frontend && npm ci && npm run build)
-   uv run --env-file .env alembic upgrade head
-   uv run --env-file .env bufferstop-api
+   uv run --env-file .env bufferstop-api --migrate
    ```
 
 3. Open http://127.0.0.1:8000 and sign in with the operator token.
@@ -73,7 +86,41 @@ down, it is blocked. Set your agent's own tool timeout higher than this.
 
 The gateway token cannot approve anything. Never give the operator token, the `.env` file or
 the database to an agent. An agent that runs as your user and can read your files could take them.
-Arguments are erased once a request is decided, expires or is withdrawn.
+Arguments are erased once a request is decided or withdrawn, and within a minute after it expires.
+If the API is not running at that time, they are erased when it next starts.
+
+## Install a single file
+
+One program holds both commands, the web page and Python itself. The computer that runs it needs
+neither Python nor Node. Download it from the
+[releases page](https://github.com/PunithVT/bufferstop/releases), or in a terminal:
+
+```bash
+name=bufferstop-linux-x86_64   # or bufferstop-linux-arm64, or bufferstop-macos-arm64
+curl -fLO "https://github.com/PunithVT/bufferstop/releases/download/v0.1.0/$name"
+curl -fL https://github.com/PunithVT/bufferstop/releases/download/v0.1.0/SHA256SUMS | grep "$name\$" | shasum -a 256 -c
+chmod +x "$name" && mv "$name" bufferstop
+```
+
+Use `bufferstop` as above, and `bufferstop api` in place of `bufferstop-api`:
+
+```bash
+./bufferstop --policy policy.yaml -- your-server-command
+./bufferstop api --migrate   # with the two tokens in its environment
+```
+
+- Linux needs glibc 2.34 or later, as in Ubuntu 22.04, Debian 12 and RHEL 9. On a Mac it needs an
+  Apple processor. The program is not signed, so macOS blocks it if a browser downloaded it; `curl`
+  avoids that.
+- Each start unpacks about 80 MB into the temporary folder and removes it at the end. If that folder
+  does not allow programs to run, set `TMPDIR` to one that does.
+
+To build it yourself, from a source checkout:
+
+```bash
+(cd frontend && npm ci && npm run build)
+uv run --isolated --managed-python --group binary pyinstaller binary/bufferstop.spec
+```
 
 ## Put the tool server in a sandbox
 
@@ -202,15 +249,18 @@ checked, and some harmless text will match. The data-flow rule does not depend o
 
 ## Prompt injection
 
-Bufferstop looks for text that tries to instruct the agent, in tool results and in tool
-descriptions. A match does not block anything by default. It marks the session as untrusted, so
+Bufferstop looks for text that tries to instruct the agent: fixed rules check tool results and
+tool descriptions, and a small word-based model also checks results. A match does not block anything by default. It marks the session as untrusted, so
 the data-flow rule applies even if you forgot to label the tool. The log names the rule that
-matched, never the text. To withhold such results instead, set `detection.injection.in_results`
-to `deny`.
+matched, or `classifier` for the model, never the text. To withhold results that match a rule, set
+`detection.injection.in_results` to `deny`. The model only ever marks the session, because it is
+wrong more often. Turn it off with `detection.injection.classifier: false`.
 
-**Most attacks are missed.** On public data the rules were not written for, they found 23% to 27%
-of attacks and flagged none of 282 harmless prompts. That is why blocking does not depend on
-them: keep labelling your tools. [All the numbers](docs/evaluation.md#prompt-injection-rules).
+**Many attacks are missed.** On eight public attack sets that the model was not trained on, the two
+together found between 20% and 100%, and 58% on the best-known agent attack. The model flagged 4 of
+141 harmless tool results, and marked 6 of 97 harmless agent sessions. An attacker who tries can
+avoid both. That is why blocking does not depend on them: keep labelling your tools.
+[All the numbers](docs/evaluation.md#prompt-injection).
 
 ## Architecture
 
@@ -240,7 +290,7 @@ If a check fails with an error, the request is denied.
 
 ## Tech stack
 
-Planned: the injection classifier, LangGraph and Docker Compose. The rest is in use.
+Planned: LangGraph and Docker Compose. The rest is in use.
 
 | Area | Choice | Why |
 | --- | --- | --- |
@@ -251,10 +301,10 @@ Planned: the injection classifier, LangGraph and Docker Compose. The rest is in 
 | Frontend | React, TypeScript, Vite | Approvals and activity page |
 | Audit storage | PostgreSQL, SQLAlchemy, Alembic | Queryable history with managed schema changes; SQLite works for local use |
 | PII and secrets | Built-in patterns with checksum validation | Presidio added about 200 MB and 2.6 seconds of start-up for a few formats |
-| Injection detection | Rules first, then a classifier | Fast checks first, a model for harder cases |
+| Injection detection | Rules, then a 130 KB linear model | Finds more than rules alone; no extra packages, about 0.5 ms for 2 KB of text |
 | Demo agent | LangGraph | A realistic agent to attack and protect |
 | Tests and quality | pytest, Ruff, mypy, GitHub Actions | Tests, linting and types checked on every push |
-| Packaging | Docker Compose | Starts the full demo with one command |
+| Packaging | PyInstaller, Docker Compose | One file to install; the full demo with one command |
 
 Redis and OpenTelemetry are left out until there is a clear need.
 
@@ -273,18 +323,18 @@ bufferstop/
 │   ├── stop.py            # Kill switch
 │   ├── sandbox.py         # Limits what a tool server can reach
 │   ├── transport.py       # Connections over stdio and HTTP
-│   └── api/               # FastAPI service and database
+│   └── api/               # FastAPI service, database and its Alembic migrations
+├── binary/                # Builds the single-file program
 ├── frontend/              # React page for approvals and activity
-├── migrations/            # Alembic database migrations
 ├── policies/default.yaml  # Policy for the demo tools
 ├── examples/              # Demo tool server and scripted demos
 ├── tests/                 # Unit and integration tests
-├── evals/                 # Attack and legitimate scenarios, with a runner
+├── evals/                 # Policy scenarios, the injection benchmark and classifier training
 ├── site/                  # Landing page (plain HTML, CSS and JavaScript)
 └── docs/research.md       # Similar projects and trends
 ```
 
-Planned: Docker files. The API runs from a source checkout only.
+Planned: Docker files.
 
 ## Roadmap
 
@@ -293,12 +343,12 @@ Planned: Docker files. The API runs from a source checkout only.
 - [x] **2. Data protection:** secret and PII detection
 - [x] **3a. Injection detection:** rules for tool results and descriptions
 - [x] **3b. Kill switch, tool lock and tool call chains**
-- [ ] **3c. Injection classifier:** a small model for what the rules miss
-- [ ] **4. Evaluation:** attack dataset with published results, including misses
+- [x] **3c. Injection classifier:** a small model for what the rules miss
+- [x] **4. Evaluation:** attack dataset with published results, including misses
 - [x] **5a. Streamable HTTP:** for tool servers and agents
 - [ ] **5b. WebSocket**
 - [x] **6a. Process sandbox** for tool servers on Linux
-- [ ] **6b. Single file to install**
+- [x] **6b. Single file to install**
 - [x] **7. Demos:** the five scenarios below, with a [video](docs/demo.mp4)
 
 ## Demo scenarios
