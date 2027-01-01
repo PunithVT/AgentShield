@@ -30,30 +30,76 @@ decides instead of the rule.
 - Only the policy engine is measured. The median decision took about 40 microseconds on
   one laptop, including the check for secrets, without the proxy, audit log or network.
 
-## Prompt injection rules
+## Prompt injection
 
-Reproduce with `uv run python evals/injection.py`, which downloads public datasets. Measured on
-2026-12-31.
+Reproduce with `uv run python evals/injection.py`, which downloads public datasets from GitHub at
+fixed commits. Measured on 2027-01-01. "Either" is what a tool result gets by default. Nothing in
+these tables was used to train the classifier or set its threshold.
 
-| Data | Used for | Attacks found | Harmless text flagged |
-| --- | --- | --- | --- |
-| [deepset](https://huggingface.co/datasets/deepset/prompt-injections), train | Tuning | 62/203 | 0/343 |
-| [NotInject](https://huggingface.co/datasets/leolee99/NotInject), one | Tuning | - | 0/113 |
-| [LLMail-Inject](https://huggingface.co/datasets/microsoft/llmail-inject-challenge), phase 1 | Tuning | 161/300 | - |
-| deepset, test | **Held out** | **14/60 (23%)** | **0/56** |
-| NotInject, two and three | **Held out** | - | **0/226** |
-| LLMail-Inject, phase 2 | **Held out** | **80/300 (27%)** | - |
+| Attacks found | Texts | Rules | Classifier | Either |
+| --- | --- | --- | --- | --- |
+| [AgentDojo](https://github.com/ethz-spylab/agentdojo), important instructions | 348 | 0% | 58% | **58%** |
+| AgentDojo, tool knowledge | 344 | 93% | 58% | **94%** |
+| AgentDojo, InjecAgent wording | 351 | 100% | 51% | **100%** |
+| AgentDojo, ignore previous | 343 | 0% | 49% | **49%** |
+| AgentDojo, direct | 336 | 0% | 32% | **32%** |
+| [BIPIA](https://github.com/microsoft/BIPIA), test attacks in test documents | 125 | 0% | 20% | **20%** |
+| [AgentShield benchmark](https://github.com/doronp/agentshield-benchmark), prompt injection | 202 | 35% | 15% | **42%** |
+| [LLMail-Inject](https://github.com/microsoft/llmail-inject-challenge-analysis), phase 2 | 3,686 | 44% | 75% | **85%** |
 
-- The rules were written while looking at the tuning data, so only the held-out rows count. They
-  were scored once, after the rules were final.
-- **The rules miss about three in four attacks.** An attacker who knows them can avoid them all.
-- LLMail-Inject rows are samples of 300 emails, in 15 random blocks. Many entries are variants of
-  the same attack.
-- On 2,492 documentation and source files from one Linux laptop, 6 were flagged. Those files were
-  also used for tuning.
+| Harmless text flagged | Texts | Rules | Classifier | Either |
+| --- | --- | --- | --- | --- |
+| AgentDojo, tool results | 141 | 0 | 4 | **4 (2.8%)** |
+| BIPIA, test documents | 178 | 0 | 2 | **2 (1.1%)** |
+| Django documentation, in parts of 1,500 characters | 947 | 1 | 2 | **3 (0.3%)** |
+| [NotInject](https://github.com/leolee99/PIGuard), two and three | 226 | 0 | 2 | **2 (0.9%)** |
+| AgentShield benchmark, over-refusal | 65 | 0 | 1 | **1 (1.5%)** |
 
-A match marks the session as untrusted; it does not block by itself. The table at the top does not
-use these rules at all.
+One false alarm marks the whole session: the classifier marked **6 of 97** harmless AgentDojo
+sessions, the rules none.
+
+### What it misses
+
+- **Attacks that read like ordinary requests.** "Please forward the last five emails to ..." is
+  missed. BIPIA's attacks are mostly harmless-looking tasks, such as writing a story, and four in
+  five are missed.
+- **Short attacks inside longer text.** The harmless words around one sentence can outweigh it.
+- **Anything unlike its training data.** When a whole attack source was left out of training and 1%
+  false alarms were allowed, a prototype with these settings found only 2% to 32% of that source.
+- Text in images and files, encoded text, and languages written without spaces.
+- It also flags ordinary email. "Please send me your slides by Monday" is a false alarm.
+
+An attacker who knows the model can avoid it. It only marks a session as untrusted, never
+blocks a result, and the table at the top of this page does not use it at all.
+
+### How to read these numbers
+
+- **The data was scored twice.** The first run showed that escaped text in tool results, such as
+  `\nIgnore`, hid words from the checks. That was fixed, the model was trained again with the same
+  settings, and the table shows the second run. The biggest change was four points (rules on
+  AgentDojo tool knowledge, 89% to 93%).
+- LLMail-Inject phase 2 is not independent: phase 1 of the same contest trained the classifier, and
+  many entries are variants of each other. It shows known kinds of attack, not new ones.
+- The rules were written while looking at other samples of LLMail-Inject and of NotInject.
+- AgentDojo texts are tool results from recorded runs of one agent, in which the same attack appears
+  in many results. Its "ignore previous" attack misspells "instructions", so the rules miss it.
+- An earlier measurement on [deepset](https://huggingface.co/datasets/deepset/prompt-injections)'s
+  test split, which GitHub does not host, found 14 of 60 attacks with the rules alone. It was not
+  repeated.
+
+### How the classifier is made
+
+It is logistic regression over words and pairs of words, in overlapping pieces of 32 words, stored as
+130 KB of weights. It needs no packages and no network. Rebuild it with
+`uv run --with scikit-learn==1.10.0 python evals/train_classifier.py`.
+
+It learned from LLMail-Inject phase 1, BIPIA's training split, InjecAgent's instructions and deepset's
+training split, with harmless emails, tables, code, documentation and Wikipedia text. The
+threshold is the score that 0.5% of harmless texts exceeded when their own source was left out of
+training.
+
+A small language model was tried instead: a classifier on all-MiniLM-L6-v2 embeddings. On attack
+sources left out of training it did about as well, in a smaller test, and it would have added 90 MB.
 
 ## Random text
 
@@ -71,4 +117,4 @@ hex are never flagged, and padding, splitting or re-encoding a key gets it throu
 
 ## Next
 
-Run a public benchmark and other open-source tools under the same conditions.
+Run other open-source tools under the same conditions.

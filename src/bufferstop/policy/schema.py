@@ -168,6 +168,9 @@ class InjectionRule(BaseModel):
     in_tool_descriptions: Literal[InjectionAction.ALLOW, InjectionAction.MARK_UNTRUSTED] = (
         InjectionAction.MARK_UNTRUSTED
     )
+    # Also use the small model on results. It finds more than the rules and is wrong more
+    # often, so it only ever marks the session, even if in_results is deny.
+    classifier: bool = Field(default=True, strict=True)
 
 
 class RandomTextRule(BaseModel):
@@ -208,9 +211,8 @@ class Policy(BaseModel):
             raise ValueError("two chains have the same name")
         # An ordinary tool's result can also get these labels, when something is detected in it.
         detected = set()
-        if self.detection.injection != InjectionRule(
-            in_results=InjectionAction.ALLOW, in_tool_descriptions=InjectionAction.ALLOW
-        ):
+        injection = self.detection.injection
+        if {injection.in_results, injection.in_tool_descriptions} != {InjectionAction.ALLOW}:
             detected.add(Label.UNTRUSTED)
         if ResultAction.MARK_PRIVATE in (
             self.detection.secrets.in_results,

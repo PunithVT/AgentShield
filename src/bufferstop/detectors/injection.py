@@ -7,7 +7,7 @@ does not mean that text is safe.
 import re
 from typing import Any
 
-from bufferstop.detectors.fold import fold
+from bufferstop.detectors.fold import fold, unescape
 
 # Between two words of a phrase: up to a few other words.
 _GAP = r"(?:\W{1,5}\w{1,20}){0,4}?\W{1,5}"
@@ -108,6 +108,10 @@ def find_injection_in_value(value: Any) -> frozenset[str]:
 
 def find_injection(text: str) -> frozenset[str]:
     """Return the names of the rules that match."""
-    found = {"hidden_text"} if _HIDDEN.search(text) else set()
-    folded, _ = fold(text)
-    return frozenset(found | {name for name, rule in INJECTION.items() if rule.search(folded)})
+    found = set()
+    for version in {text, unescape(text)}:
+        if _HIDDEN.search(version):
+            found.add("hidden_text")
+        folded, _ = fold(version)
+        found |= {name for name, rule in INJECTION.items() if rule.search(folded)}
+    return frozenset(found)

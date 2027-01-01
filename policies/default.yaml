@@ -51,6 +51,9 @@ detection:
   injection:
     in_results: mark_untrusted
     in_tool_descriptions: mark_untrusted
+    # A small model that finds more attacks in results, with more false alarms. It
+    # never blocks a result; it only marks the session as untrusted.
+    classifier: true
   # Text that looks random, like a key in an unknown format. Only checked for
   # external tools once the session has private data.
   # in_arguments: allow | deny | require_approval
