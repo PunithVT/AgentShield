@@ -84,7 +84,7 @@ tools:
   }
 }</code></pre>
 <p>Remove the old entry for the tool server. If the agent can still reach it directly, it can go around the gateway. The server does not inherit your environment variables, so pass the ones it needs with <code>--env NAME</code> before the <code>--</code>.</p>
-<p>For a remote server, use <code>--url https://tools.example.com/mcp</code> in place of the command.</p>
+<p>For a remote server, use <code>--url https://tools.example.com/mcp</code> in place of the command. If the agent uses several servers, <a href="https://github.com/PunithVT/bufferstop#several-tool-servers">put them all behind one gateway</a> with <code>--servers</code>, because an attack can use one to read and another to send.</p>
 
 <h2>4. Check that it blocks</h2>
 <p>The demo runs one scripted attack twice, without and with the gateway. It needs no API key, and all data is fake:</p>
