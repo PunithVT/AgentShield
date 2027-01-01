@@ -10,7 +10,7 @@ import site
 import socket
 import sys
 import threading
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator
+from collections.abc import AsyncIterator, Callable, Container, Iterable, Iterator
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,6 +31,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from bufferstop.api_client import check_url
 from bufferstop.http_client import MAX_MESSAGE, LimitedClient
+from bufferstop.proxy.questions import FORMS_ONLY, QuestionRouter
 from bufferstop.proxy.upstream import (
     ONLY_SERVER,
     DirectUpstream,
@@ -61,8 +62,13 @@ def describe(server: str) -> str:
 
 
 @asynccontextmanager
-async def connect_servers(servers: Servers) -> AsyncIterator[ToolServers]:
-    """Connect to every tool server, or to none: a missing one is reported at the start."""
+async def connect_servers(
+    servers: Servers, asking: Container[str] = ()
+) -> AsyncIterator[ToolServers]:
+    """Connect to every tool server, or to none: a missing one is reported at the start.
+
+    Only the servers in `asking` are told that they can ask a question during a call.
+    """
     async with AsyncExitStack() as stack:
         connected = {}
         for name, server in servers.items():
@@ -71,15 +77,26 @@ async def connect_servers(servers: Servers) -> AsyncIterator[ToolServers]:
                 _SLOW, logger.warning, "Still waiting for %s to answer", describe(name)
             )
             try:
-                connected[name] = await stack.enter_async_context(_connect(name, server))
+                connected[name] = await stack.enter_async_context(
+                    _connect(name, server, name in asking)
+                )
             finally:
                 notice.cancel()
         yield ToolServers(connected)
 
 
 @asynccontextmanager
-async def _connect(name: str, config: ServerConfig) -> AsyncIterator[Upstream]:
+async def _connect(name: str, config: ServerConfig, asks: bool) -> AsyncIterator[Upstream]:
     """Start the tool server as a process, or connect to it over Streamable HTTP."""
+    questions = QuestionRouter() if asks else None
+
+    def client_for(transport: Any) -> Client:
+        if questions is None:
+            return Client(transport)
+        return Client(
+            transport, elicitation_callback=questions, elicitation_capabilities=FORMS_ONLY
+        )
+
     if config.url is None:
         command = list(config.command)
         if config.sandbox is not None:
@@ -90,12 +107,12 @@ async def _connect(name: str, config: ServerConfig) -> AsyncIterator[Upstream]:
             env={name: os.environ[name] for name in config.env},
         )
         if config.sandbox is None:
-            async with _opened(Client(server), name) as client:
-                yield DirectUpstream(client)
+            async with _opened(client_for(server), name) as client:
+                yield DirectUpstream(client, questions)
             return
         with _separate_errors() as errors:
-            async with _opened(Client(stdio_client(server, errlog=errors)), name) as client:
-                yield DirectUpstream(client)
+            async with _opened(client_for(stdio_client(server, errlog=errors)), name) as client:
+                yield DirectUpstream(client, questions)
         return
     url, loopback = check_url(config.url, "the tool server URL")
     headers = {}
@@ -119,10 +136,10 @@ async def _connect(name: str, config: ServerConfig) -> AsyncIterator[Upstream]:
                 keep_open_on_network_error=True,
                 max_sse_event_size=MAX_MESSAGE,
             )
-            return Client(transport)
+            return client_for(transport)
 
         async with anyio.create_task_group() as tasks:
-            upstream = HttpUpstream(connect, tasks, name)
+            upstream = HttpUpstream(connect, tasks, name, questions)
             async with upstream.session():
                 pass  # Report a server that cannot be reached before serving the agent.
             yield upstream
@@ -252,8 +269,13 @@ class HttpUpstream:
     """
 
     def __init__(
-        self, connect: Callable[[], Client], tasks: TaskGroup, name: str = ONLY_SERVER
+        self,
+        connect: Callable[[], Client],
+        tasks: TaskGroup,
+        name: str = ONLY_SERVER,
+        questions: QuestionRouter | None = None,
     ) -> None:
+        self.questions = questions
         self._connect = connect
         self._name = name
         self._tasks = tasks
