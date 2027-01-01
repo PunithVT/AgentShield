@@ -13,6 +13,7 @@ import anyio
 from mcp import Client, MCPError
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
+from mcp.shared.exceptions import ConnectionClosedError, RequestTimeoutError
 from mcp.types import (
     INTERNAL_ERROR,
     INVALID_PARAMS,
@@ -61,6 +62,13 @@ _CHECK_CANCELLED = Decision(
     reason="The agent cancelled the call before it was checked, so it did not run.",
 )
 _LIST_TIMEOUT = 30
+_MAX_ACTIVE = 100  # Calls at the same time in one session, to limit what an agent can use up.
+_TOO_MANY = Decision(
+    action=Action.DENY,
+    rule="too_many_calls",
+    reason="Too many calls are running at once. Wait for some of them to finish.",
+)
+_NO_ANSWER = (ConnectionClosedError, RequestTimeoutError)
 _CANCELLED = Decision(
     action=Action.DENY,
     rule="approval_cancelled",
@@ -84,6 +92,7 @@ def create_proxy(
     """
     server = DirectUpstream(upstream) if isinstance(upstream, Client) else upstream
     tool_lock = lock or ToolLock()
+    active = 0
     flagged: set[str] = set()  # Tools whose description was already logged.
     unlogged: dict[str, Decision] = {}  # Blocked tools. Kept until the log write works.
 
@@ -175,7 +184,18 @@ def create_proxy(
     async def call_tool(
         _: ServerRequestContext[Any], params: CallToolRequestParams
     ) -> CallToolResult:
+        nonlocal active
         call = ToolCall(name=params.name, arguments=params.arguments or {})
+        if active >= _MAX_ACTIVE:
+            await _log_denial(call, _TOO_MANY)
+            return _blocked(_TOO_MANY.reason)
+        active += 1
+        try:
+            return await check_and_forward(call)
+        finally:
+            active -= 1
+
+    async def check_and_forward(call: ToolCall) -> CallToolResult:
         try:
             outcome: RunningCall | str | None = await ensure_checked(call)
             if outcome is None:
@@ -187,19 +207,25 @@ def create_proxy(
         if isinstance(outcome, str):
             return _blocked(outcome)
 
+        may_still_run = False
         try:
             async with server.session() as client:
                 # Nothing may be awaited between this check and sending the call.
                 refused = await late_refusal(call, outcome)
                 if refused is not None:
                     return _blocked(refused.reason)
-                try:
-                    result = await client.call_tool(call.name, call.arguments)
-                finally:  # A call that failed or was cancelled may still have run.
-                    engine.record_end(outcome)
+                engine.record_sent(outcome)
+                may_still_run = True  # Until the server answers, even if the agent gives up.
+                result = await client.call_tool(call.name, call.arguments)
+                may_still_run = False
         except Exception as exc:
+            if isinstance(exc, MCPError) and not isinstance(exc, _NO_ANSWER):
+                may_still_run = False
             _log_failure("Tool server failed", exc)
             return _error("The tool server failed to complete the call.")
+        finally:
+            if not may_still_run:
+                engine.record_end(outcome)
 
         try:
             seen = engine.seen

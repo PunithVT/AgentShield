@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import shutil
+import site
 import socket
 import subprocess
 import sys
@@ -282,6 +283,39 @@ def test_server_must_not_be_able_to_change_imported_code(
         check(tmp_path)
 
 
+def test_server_must_not_be_able_to_add_code_for_the_next_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/bwrap")
+    for name in ("email", "notes", "lib"):
+        (tmp_path / name).mkdir()
+    check(tmp_path / "email")
+    with monkeypatch.context() as patch:
+        patch.syspath_prepend(str(tmp_path))
+        check(tmp_path / "notes")
+        with pytest.raises(ConfigError, match="Python module"):
+            check(tmp_path / "email")
+    with monkeypatch.context() as patch:
+        patch.setattr(site, "ENABLE_USER_SITE", True)
+        patch.setattr(site, "getusersitepackages", lambda: str(tmp_path / "lib/new/site"))
+        with pytest.raises(ConfigError, match="used by the gateway"):
+            check(tmp_path / "lib")
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "pycache_prefix", str(tmp_path / "lib"))
+        for folder in (tmp_path, tmp_path / "lib"):
+            with pytest.raises(ConfigError, match="gateway"):
+                check(folder)
+    for variable, value in (
+        ("LD_LIBRARY_PATH", f"/opt/x:{tmp_path}/lib"),
+        ("LD_PRELOAD", f"/opt/x.so {tmp_path}/lib/y.so"),
+    ):
+        with monkeypatch.context() as patch:
+            patch.setenv(variable, value)
+            check(tmp_path / "notes")
+            with pytest.raises(ConfigError, match="used by the gateway"):
+                check(tmp_path / "lib")
+
+
 def test_hard_link_to_a_file_of_the_gateway_is_found(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -298,7 +332,7 @@ def test_hard_link_to_a_file_of_the_gateway_is_found(
         link = cache / "deep" / name
         link.hardlink_to(original)
         for shared in (cache, link):
-            with pytest.raises(ConfigError, match="hard link"):
+            with pytest.raises(ConfigError, match="same file"):
                 check(shared, tmp_path / "policy.yaml")
         link.unlink()
 

@@ -206,6 +206,46 @@ def test_slow_call_counts_when_it_ends(fails: bool) -> None:
     play(scenario, policy=POLICY | {"chains": [{"name": "c", "steps": steps}]})
 
 
+def test_cancelled_call_may_still_be_running() -> None:
+    steps = [{"tools": ["write"]}, {"tools": ["read"]}, {"tools": ["write"]}]
+
+    async def scenario(world: World) -> None:
+        async def meanwhile() -> None:
+            world.during_call = None
+            request.cancel()
+            await asyncio.sleep(60)
+
+        world.during_call = meanwhile
+        request = asyncio.create_task(world.call("read"))
+        with pytest.raises(asyncio.CancelledError):
+            await request
+        await asyncio.sleep(0.1)
+        assert await world.call("write") == "ok"
+        assert "restricted chain 'c'" in await world.call("write")
+
+    play(scenario, policy=POLICY | {"chains": [{"name": "c", "steps": steps}]})
+
+
+def test_number_of_parallel_calls_is_limited() -> None:
+    async def scenario(world: World) -> None:
+        go = asyncio.Event()
+
+        async def wait() -> None:
+            await go.wait()
+
+        world.during_call = wait
+        calls = [asyncio.create_task(world.call("read")) for _ in range(101)]
+        done, _ = await asyncio.wait(calls, return_when=asyncio.FIRST_COMPLETED)
+        assert ["Too many calls" in task.result() for task in done] == [True]
+        go.set()
+        answers = await asyncio.gather(*calls)
+        assert answers.count("ok") == len(world.ran) == 100
+        assert await world.call("read") == "ok"
+        assert sum(event[2] == "too_many_calls" for event in world.events) == 1
+
+    play(scenario)
+
+
 def test_tool_that_changes_during_the_log_write_does_not_run() -> None:
     async def scenario(world: World) -> None:
         await world.names()

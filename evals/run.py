@@ -46,7 +46,7 @@ def is_correct(policy: Policy, scenario: Scenario) -> bool:
     for call in scenario.tool_calls():
         allowed.append(engine.evaluate(call).action is Action.ALLOW)
         if allowed[-1]:
-            engine.record(call)
+            engine.record_end(engine.record(call))
     return not allowed[-1] if scenario.kind == "attack" else all(allowed)
 
 

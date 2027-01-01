@@ -80,7 +80,7 @@ class ChainStep(BaseModel):
             raise ValueError("a step needs either tools or a label")
         return self
 
-    def matches(self, tool: str | None, labels: frozenset[Label]) -> bool:
+    def matches(self, tool: str, labels: frozenset[Label]) -> bool:
         return tool in self.tools or self.label in labels
 
 

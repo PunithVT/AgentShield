@@ -37,8 +37,8 @@ class Sandbox:
         """Whether a program in the sandbox can change or replace the path."""
         return any(_contains(folder, path) for folder in self.write)
 
-    def find_linked(self, files: Iterable[str]) -> str | None:
-        """Return one of the files that can also be changed under another name, as a hard link."""
+    def find_linked(self, files: Iterable[str]) -> tuple[str, str] | None:
+        """Find one the sandbox can change under a second name, a hard link. Return both names."""
         known = {}
         for file in files:
             with suppress(OSError):
@@ -51,7 +51,7 @@ class Sandbox:
             with suppress(OSError):
                 info = os.stat(shared)
                 if (info.st_dev, info.st_ino) in known:
-                    return known[info.st_dev, info.st_ino]
+                    return known[info.st_dev, info.st_ino], str(shared)
                 folders.append(os.path.realpath(shared))
         while known and folders:
             with suppress(OSError), os.scandir(folders.pop()) as entries:
@@ -61,7 +61,7 @@ class Sandbox:
                     elif entry.inode() in inodes:  # Cheaper than asking for every file.
                         info = entry.stat(follow_symlinks=False)
                         if (info.st_dev, info.st_ino) in known:
-                            return known[info.st_dev, info.st_ino]
+                            return known[info.st_dev, info.st_ino], entry.path
         return None
 
     def wrap(self, command: list[str]) -> list[str]:

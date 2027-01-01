@@ -9,7 +9,8 @@ from bufferstop.detectors import Category, find_in_value
 from bufferstop.detectors.entropy import has_random_text
 from bufferstop.detectors.scan import SECRET_KINDS
 from bufferstop.models import Action, Decision, Label, ToolCall
-from bufferstop.policy.schema import ChainRule, InjectionRule, Policy, ResultAction, ToolRule
+from bufferstop.policy.chains import ChainProgress
+from bufferstop.policy.schema import InjectionRule, Policy, ResultAction, ToolRule
 
 
 class PolicyEngine:
@@ -23,8 +24,8 @@ class PolicyEngine:
         self._policy = policy
         self._seen: set[Label] = set()
         self._blocked: dict[str, Decision] = {}
-        self._chains = [_ChainProgress(chain) for chain in policy.chains]
-        self._running: WeakSet[RunningCall] = WeakSet()
+        self._chains = [ChainProgress(chain, policy.tools) for chain in policy.chains]
+        self._waiting: WeakSet[RunningCall] = WeakSet()
         self._flagged_descriptions: set[str] = set()
 
     @property
@@ -110,24 +111,26 @@ class PolicyEngine:
 
         Call this before forwarding, so a parallel call cannot slip through.
         """
-        rule = self._policy.tools.get(call.name)
-        labels = rule.labels if rule is not None else frozenset[Label]()
-        self._seen |= labels & {Label.UNTRUSTED, Label.PRIVATE}
+        rule = self._policy.tools[call.name]
+        self._seen |= rule.labels & {Label.UNTRUSTED, Label.PRIVATE}
         # A chain that is complete by now was part of the decision, so a person may have
-        # approved the call. The others are watched while the call waits to be sent.
-        others = [
-            chain.copy() for chain in self._chains if not chain.would_complete(call.name, labels)
+        # approved the call. The others are followed until the call is sent, without counting
+        # the call itself, because it cannot be two steps.
+        watched = [
+            chain.copy()
+            for chain in self._chains
+            if not chain.complete and chain.rule.steps[-1].matches(call.name, rule.labels)
         ]
-        running = RunningCall(call.name, labels, others)
+        running = RunningCall(call.name, watched)
         for chain in self._all_progress():
-            chain.start(running)
-        self._running.add(running)
+            chain.start(call.name)
+        self._waiting.add(running)
         return running
 
     def completed_since(self, running: "RunningCall") -> Decision | None:
         """Deny a recorded call if other calls have meanwhile made it the end of a chain."""
-        for chain in running.others:
-            if chain.would_complete(running.tool, running.labels):
+        for chain in running.watched:
+            if chain.complete:
                 return Decision(
                     action=Action.DENY,
                     rule=f"chain:{chain.rule.name}",
@@ -138,16 +141,22 @@ class PolicyEngine:
                 )
         return None
 
+    def record_sent(self, running: "RunningCall") -> None:
+        """Stop watching for `completed_since`."""
+        self._waiting.discard(running)
+        running.watched.clear()
+
     def record_end(self, running: "RunningCall") -> None:
-        """Count a call for the chains that reached its step while it was running.
+        """Remember that a call can have no effect any more.
 
-        It may have taken effect at any moment until now, and the agent only sees its result now.
+        Leave this out if it is not known, for example after a lost connection.
         """
+        self.record_sent(running)
         for chain in self._all_progress():
-            chain.end(running)
+            chain.end(running.tool)
 
-    def _all_progress(self) -> "list[_ChainProgress]":
-        return [*self._chains, *(chain for call in self._running for chain in call.others)]
+    def _all_progress(self) -> list[ChainProgress]:
+        return [*self._chains, *(chain for call in self._waiting for chain in call.watched)]
 
     def record_private(self, tool: str | None = None) -> None:
         """Remember that a result of the tool held private data, whatever its labels say."""
@@ -168,9 +177,9 @@ class PolicyEngine:
         self._seen.add(label)
         rule = self._policy.tools.get(tool) if tool is not None else None
         if rule is not None and label in rule.labels:
-            return  # The call itself already counted for this label.
+            return  # The call itself could already count for this label while it was running.
         for chain in self._all_progress():
-            chain.advance(None, frozenset({label}))
+            chain.detect(label)
 
     @property
     def injection(self) -> InjectionRule:
@@ -258,7 +267,7 @@ class PolicyEngine:
                 reason=f"This call would complete the restricted chain '{chain.rule.name}'.",
             )
             for chain in self._chains
-            if chain.would_complete(call.name, rule.labels)
+            if chain.complete and chain.rule.steps[-1].matches(call.name, rule.labels)
         ]
 
     def _has_private_data(self, labels: frozenset[Label]) -> bool:
@@ -279,47 +288,7 @@ class RunningCall:
     """A call that was allowed and has not ended yet."""
 
     tool: str
-    labels: frozenset[Label]
-    # The chains as they would be without this call, which cannot be two steps at once.
-    others: "list[_ChainProgress]"
-
-
-class _ChainProgress:
-    """How far one session has come in a chain. The last step is never marked as done."""
-
-    def __init__(self, rule: ChainRule) -> None:
-        self.rule = rule
-        self._step = 0
-        self._count = 0
-        self._counted: WeakSet[RunningCall] = WeakSet()
-
-    def copy(self) -> "_ChainProgress":
-        copy = _ChainProgress(self.rule)
-        copy._step, copy._count = self._step, self._count
-        copy._counted = WeakSet(self._counted)
-        return copy
-
-    def start(self, call: RunningCall) -> None:
-        if self.advance(call.tool, call.labels):
-            self._counted.add(call)
-
-    def end(self, call: RunningCall) -> None:
-        if call not in self._counted:
-            self.start(call)
-
-    def would_complete(self, tool: str, labels: frozenset[Label]) -> bool:
-        last = len(self.rule.steps) - 1
-        return self._step == last and self.rule.steps[last].matches(tool, labels)
-
-    def advance(self, tool: str | None, labels: frozenset[Label]) -> bool:
-        """Count the call if it is the next step, and return whether it was."""
-        step = self.rule.steps[self._step]
-        if self._step == len(self.rule.steps) - 1 or not step.matches(tool, labels):
-            return False
-        self._count += 1
-        if self._count == step.times:
-            self._step, self._count = self._step + 1, 0
-        return True
+    watched: list[ChainProgress]
 
 
 def _matches(pattern: str, value: Any) -> bool:

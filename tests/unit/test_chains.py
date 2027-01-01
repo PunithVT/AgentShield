@@ -1,5 +1,7 @@
 """Rules about calls that are only dangerous in a certain order."""
 
+from random import Random
+from time import perf_counter
 from typing import Any
 
 import pytest
@@ -28,7 +30,7 @@ def run(engine: PolicyEngine, *names: str) -> list[str]:
         decision = engine.evaluate(ToolCall(name=name))
         rules.append(decision.rule)
         if decision.action is Action.ALLOW:
-            engine.record(ToolCall(name=name))
+            engine.record_end(engine.record(ToolCall(name=name)))
     return rules
 
 
@@ -210,33 +212,71 @@ def test_waiting_call_that_was_an_early_step_can_still_become_the_last() -> None
     steps = [{"tools": ["web", "change"]}, {"tools": ["users"]}, {"tools": ["change"]}]
     engine = PolicyEngine(make_policy({"name": "c", "steps": steps}))
     change = engine.record(ToolCall(name="change"))
-    engine.record(ToolCall(name="users"))
+    run(engine, "users")
     assert engine.completed_since(change) is None  # Only change itself was the first step.
-    engine.record(ToolCall(name="web"))
+    run(engine, "web")
     assert engine.completed_since(change) is None  # Not in this order.
-    engine.record(ToolCall(name="users"))
+    run(engine, "users")
     assert engine.completed_since(change) is not None
 
 
 @pytest.mark.parametrize("middle", [{"label": "untrusted"}, {"tools": ["web"]}])
-def test_call_that_ends_after_an_earlier_step_counts(middle: dict[str, Any]) -> None:
+def test_running_call_counts_after_an_earlier_step(middle: dict[str, Any]) -> None:
+    """It may take effect at any moment until it ends."""
     steps = [{"tools": ["users"]}, middle, {"tools": ["change"]}]
     engine = PolicyEngine(make_policy({"name": "c", "steps": steps}))
     web = engine.record(ToolCall(name="web"))
-    assert run(engine, "users", "change") == ["tool_allowed"] * 2
+    assert run(engine, "change", "users", "change") == ["tool_allowed"] * 2 + ["chain:c"]
     engine.record_end(web)
     assert run(engine, "change") == ["chain:c"]
 
 
-def test_call_that_starts_and_ends_counts_once() -> None:
-    steps = [{"tools": ["users"], "times": 3}, {"tools": ["change"]}]
-    engine = PolicyEngine(make_policy({"name": "c", "steps": steps}))
-    first, second = (engine.record(ToolCall(name="users")) for _ in range(2))
-    waiting = engine.record(ToolCall(name="change"))  # Its view of the chain must agree.
-    for call in (first, second):
-        engine.record_end(call)
-    assert run(engine, "change") == ["tool_allowed"]
-    assert engine.completed_since(waiting) is None
-    run(engine, "users")
-    assert run(engine, "change") == ["chain:c"]
-    assert engine.completed_since(waiting) is not None
+def possible(calls: list[list[int | str | None]], steps: list[set[str]], time: int = 0) -> bool:
+    """Try every way to give the steps to different calls, at times that do not go back."""
+    return not steps or any(
+        name in steps[0]
+        and (end is None or end >= time)
+        and possible(calls[:i] + calls[i + 1 :], steps[1:], max(time, start))
+        for i, (name, start, end) in enumerate(calls)
+    )
+
+
+def test_overlapping_calls_match_a_model_that_tries_every_order() -> None:
+    random = Random(1)  # noqa: S311
+    names = ["a", "b", "c", "d"]
+    tools = {name: {"action": "allow"} for name in [*names, "last"]}
+    refused = 0
+    for _ in range(1500):
+        steps = [set(random.sample(names, random.randint(1, 2))) for _ in range(3)]
+        chain = {"name": "c", "steps": [{"tools": [*step]} for step in [*steps, {"last"}]]}
+        engine = PolicyEngine(
+            Policy.model_validate({"version": 1, "tools": tools, "chains": [chain]})
+        )
+        most = random.randint(1, 4)
+        calls: list[Any] = []
+        running: list[Any] = []
+        for time in range(12):
+            if running and (len(running) == most or random.random() < 0.4):
+                call, record = running.pop(random.randrange(len(running)))
+                record[2] = time
+                engine.record_end(call)
+            else:
+                record = [random.choice(names), time, None]
+                calls.append(record)
+                running.append((engine.record(ToolCall(name=record[0])), record))
+            blocked = engine.evaluate(ToolCall(name="last")).action is Action.DENY
+            assert blocked == possible(calls, steps), (steps, calls)
+            refused += blocked
+    assert 3000 < refused < 15000  # Both answers occur often.
+
+
+def test_many_overlapping_calls_are_followed_quickly() -> None:
+    names = [f"t{i}" for i in range(12)]
+    tools = {name: {"action": "allow"} for name in [*names, "last"]}
+    steps = [{"tools": names[i:] + names[: i // 2], "times": 40} for i in range(12)]
+    chain = {"name": "c", "steps": [*steps, {"tools": ["last"]}]}
+    engine = PolicyEngine(Policy.model_validate({"version": 1, "tools": tools, "chains": [chain]}))
+    started = perf_counter()
+    for i in range(100):
+        engine.record(ToolCall(name=names[i % 12]))
+    assert perf_counter() - started < 10

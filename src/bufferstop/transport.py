@@ -5,6 +5,8 @@ import codecs
 import hmac
 import logging
 import os
+import re
+import site
 import socket
 import sys
 import threading
@@ -104,8 +106,7 @@ def check_sandbox(args: argparse.Namespace, audit_log: Path | None) -> None:
         return
     sandbox = _sandbox(args)
     sandbox.wrap(args.command)
-    package = Path(__file__).parent
-    library = Path(os.__file__).parent
+    package, library = Path(__file__).parent, Path(os.__file__).parent
     own = (args.policy, args.tools_lock, args.stop_file, audit_log, package, library)
     python = (sys.prefix, sys.base_prefix, sys.base_exec_prefix, sys.executable)
     for path in (*own, *map(Path, python)):
@@ -116,14 +117,17 @@ def check_sandbox(args: argparse.Namespace, audit_log: Path | None) -> None:
     code = [package.parent, library]
     if sys.prefix != sys.base_prefix:
         code.append(Path(sys.prefix))
+    cache = [Path(sys.pycache_prefix)] if sys.pycache_prefix else []
     for folder in args.allow_write:
-        for path in code:
+        for path in code + cache:
             if Sandbox(write=(path,)).can_change(folder):
                 raise ConfigError(
                     f"--allow-write must not be inside {path}, which the gateway runs"
                 )
+        if _hides_module(folder):
+            raise ConfigError(f"--allow-write {folder} would replace a Python module of that name")
     modules = [file for module in [*sys.modules.values()] if (file := _file_of(module))]
-    for name in (*sys.path, *modules):
+    for name in (*sys.path, *modules, *map(str, cache), *_loaded_later()):
         if sandbox.can_change(Path(name)):
             raise ConfigError(f"--allow-write must not include {name or '.'}, used by the gateway")
     # uv installs packages as hard links to its cache, so a file can have a second name.
@@ -136,9 +140,26 @@ def check_sandbox(args: argparse.Namespace, audit_log: Path | None) -> None:
     files += [*modules, *(str(path) for path in own if path is not None)]
     if linked := sandbox.find_linked(files):
         raise ConfigError(
-            f"--allow-write includes a hard link to {linked}, which the gateway uses. "
-            "The uv cache must not be writable."
+            f"--allow-write includes {linked[1]}, which is the same file as {linked[0]}, used by "
+            "the gateway. uv links such files from its cache into every virtual environment."
         )
+
+
+def _loaded_later() -> Iterator[str]:
+    """Places that the next start would load code from, although this one may not have."""
+    if site.ENABLE_USER_SITE:  # Python leaves it out of its path while it does not exist.
+        yield site.getusersitepackages()
+    for variable in ("LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT"):
+        if value := os.environ.get(variable):
+            yield from re.split("[:; ]", value)
+
+
+def _hides_module(folder: Path) -> bool:
+    """Whether Python could import it in place of a module that the gateway uses."""
+    place = os.path.realpath(folder)
+    name = os.path.basename(place).split(".")[0]
+    used = sys.stdlib_module_names | {module.split(".")[0] for module in sys.modules}
+    return name in used and os.path.dirname(place) in map(os.path.realpath, sys.path)
 
 
 def _file_of(module: object) -> str | None:

@@ -89,9 +89,12 @@ uv run bufferstop --policy policy.yaml --sandbox --allow-read ~/notes --allow-wr
 - `--allow-network` turns the network on, including services on this machine.
 - `--allow-write` must not include the policy, the tool lock, the stop file, the audit log
   or the Python that runs Bufferstop. A folder inside a writable one cannot be shared separately,
-  and neither can a path that leads through a link in a writable one. Never make the `uv` cache
-  writable: installed packages can be hard links to it. The server can leave links in a
+  and neither can a path that leads through a link in a writable one. `uv` links
+  the same package files into its cache and into other virtual environments, so a folder that holds
+  one of those can be refused too. The server can leave links in a
   writable folder, so do not share paths inside it in a later run either.
+- Share a data folder as writable, never your home folder or a folder that programs or settings are
+  loaded from. Bufferstop refuses the cases it knows, but it cannot know what other programs do.
 - If the sandbox cannot start, the server does not start either.
 - It protects against the tool server, not the agent. It shares the Linux kernel, so it is weaker
   than a virtual machine.
@@ -172,7 +175,8 @@ records one by one, after 20 of them:
 ```
 
 A `label: untrusted` or `label: private` step also counts content that Bufferstop detects in a result.
-The session never forgets a step. A chain is an error if it names a tool missing from the policy, or
+The session never forgets a step. If calls overlap, their order is unknown, so a chain counts as
+complete when any possible order completes it. At most 100 calls can run at once. A chain is an error if it names a tool missing from the policy, or
 a label that nothing in the policy can give.
 
 ## Secrets and personal data
@@ -259,7 +263,7 @@ bufferstop/
 ├── src/bufferstop/
 │   ├── main.py            # Command line
 │   ├── models.py          # Shared types: Action, Label, ToolCall, Decision
-│   ├── policy/            # YAML format and decision engine
+│   ├── policy/            # YAML format, decision engine and tool call chains
 │   ├── proxy/             # MCP proxy and tool lock
 │   ├── detectors/         # Secrets, personal data and prompt injection
 │   ├── audit/             # Audit log, to a file or the API
