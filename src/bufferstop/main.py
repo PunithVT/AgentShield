@@ -19,6 +19,8 @@ from pydantic import ValidationError
 from bufferstop.api_client import ApiClient
 from bufferstop.approval import MAX_TIMEOUT, MIN_TIMEOUT, ApiApprover, Approver
 from bufferstop.audit import ApiAuditLog, AuditLog, JsonlAuditLog
+from bufferstop.audit.chain import LogChangedError, own_key, parse_checkpoint
+from bufferstop.audit.file import verify_file
 from bufferstop.policy import Policy, PolicyEngine, PolicyError, load_policy
 from bufferstop.policy.draft import draft_policy
 from bufferstop.proxy import create_proxy
@@ -66,6 +68,17 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         type=Path,
         metavar="FILE",
         help="sum up what --watch wrote to this audit file, then exit",
+    )
+    parser.add_argument(
+        "--verify-log",
+        type=Path,
+        metavar="FILE",
+        help="check whether entries of this audit file were changed or removed, then exit",
+    )
+    parser.add_argument(
+        "--checkpoint",
+        metavar="NUMBER:HASH",
+        help="with --verify-log: what an earlier check printed",
     )
     parser.add_argument(
         "--audit-log",
@@ -160,11 +173,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("command", nargs="*", help="tool server command, after --")
     args = parser.parse_args(argv)
-    if sum(path is not None for path in (args.policy, args.draft_policy, args.watch_report)) != 1:
-        parser.error("give one of: --policy, --draft-policy or --watch-report")
-    if args.watch_report is not None:
+    modes = (args.policy, args.draft_policy, args.watch_report, args.verify_log)
+    if sum(path is not None for path in modes) != 1:
+        parser.error("give one of: --policy, --draft-policy, --watch-report or --verify-log")
+    if args.checkpoint is not None and args.verify_log is None:
+        parser.error("--checkpoint needs --verify-log")
+    if args.watch_report is not None or args.verify_log is not None:
         if args.command or args.url is not None or args.servers is not None:
-            parser.error("--watch-report needs no tool server")
+            name = "--verify-log" if args.watch_report is None else "--watch-report"
+            parser.error(f"{name} needs no tool server")
         return args
     if args.watch and (args.draft_policy is not None or args.update_lock):
         parser.error("--watch does not work with --draft-policy or --update-lock")
@@ -338,6 +355,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.watch_report is not None:
             print(report(args.watch_report))
             return 0
+        if args.verify_log is not None:
+            checkpoint = parse_checkpoint(args.checkpoint) if args.checkpoint else None
+            print(verify_file(args.verify_log, own_key(), checkpoint))
+            return 0
         if args.draft_policy is not None:
             if args.draft_policy.exists():
                 raise PolicyError(f"{args.draft_policy} already exists, so it was left as it is")
@@ -361,8 +382,13 @@ def main(argv: list[str] | None = None) -> int:
                 policy,
                 servers,
                 lock,
-                JsonlAuditLog(args.audit_log or DEFAULT_AUDIT_LOG, session, watch=args.watch),
+                JsonlAuditLog(
+                    args.audit_log or DEFAULT_AUDIT_LOG, session, watch=args.watch, key=own_key()
+                ),
             )
+    except LogChangedError as exc:
+        print(f"bufferstop: the log was changed: {exc}", file=sys.stderr)
+        return 1
     except (PolicyError, ToolLockError, ConfigError, ListingError, OSError) as exc:
         print(f"bufferstop: {exc}", file=sys.stderr)
         return 2

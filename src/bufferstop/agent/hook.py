@@ -20,8 +20,9 @@ from bufferstop.detectors.injection import find_injection_in_value
 from bufferstop.detectors.scan import SECRET_KINDS
 from bufferstop.models import Action, Decision, Label, ToolCall
 from bufferstop.policy import InjectionAction, Policy, PolicyError, load_policy
-from bufferstop.shared import REMEMBERED, SharedMemory, SharedMemoryError
+from bufferstop.shared import REMEMBERED, SharedMemory
 from bufferstop.stop import StopFile
+from bufferstop.tokens import ConfigError
 
 AUDIT_LOG = "hook-audit.jsonl"
 _EVENTS = ("SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure")
@@ -258,6 +259,7 @@ def main(argv: list[str] | None = None, program: list[str] | None = None) -> int
         event = json.load(sys.stdin)
         before = event["hook_event_name"] == "PreToolUse"
         memory = SharedMemory(args.memory)
+        # Without the audit key: the hook runs in the agent's environment, which the agent can read.
         audit = JsonlAuditLog(args.memory / AUDIT_LOG, event["session_id"])
         try:
             hook = Hook(
@@ -273,7 +275,7 @@ def main(argv: list[str] | None = None, program: list[str] | None = None) -> int
             audit.close()
     except Exception as exc:
         # Only known errors are shown in full: others could quote what a tool was sent.
-        known = isinstance(exc, PolicyError | SharedMemoryError)
+        known = isinstance(exc, PolicyError | ConfigError)
         print(f"bufferstop-hook: {exc if known else type(exc).__name__}", file=sys.stderr)
         if not before:
             return 1
