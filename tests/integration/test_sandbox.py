@@ -1,6 +1,5 @@
 """The sandbox, with a tool server that tries to get out."""
 
-import argparse
 import asyncio
 import json
 import os
@@ -16,9 +15,11 @@ import pytest
 from conftest import ROOT
 from mcp import Client, StdioServerParameters
 
+from bufferstop.proxy.upstream import ONLY_SERVER
 from bufferstop.sandbox import Sandbox
+from bufferstop.servers import ServerConfig
 from bufferstop.tokens import ConfigError
-from bufferstop.transport import check_sandbox
+from bufferstop.transport import check_servers
 
 
 def python_folders() -> list[str]:
@@ -240,19 +241,8 @@ def test_link_that_the_server_can_change_is_found(
 
 
 def check(folder: Path, policy: Path = Path("/nowhere/policy.yaml")) -> None:
-    check_sandbox(
-        argparse.Namespace(
-            sandbox=True,
-            allow_read=[],
-            allow_write=[folder],
-            allow_network=False,
-            command=["cmd"],
-            policy=policy,
-            tools_lock=None,
-            stop_file=None,
-        ),
-        None,
-    )
+    server = ServerConfig(command=("cmd",), sandbox=Sandbox(write=(folder,)))
+    check_servers({ONLY_SERVER: server}, [policy])
 
 
 def test_server_must_not_be_able_to_replace_bwrap(
