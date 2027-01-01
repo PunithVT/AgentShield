@@ -1,4 +1,4 @@
-"""MCP proxy: looks like a tool server to the agent and a client to the real one.
+"""MCP proxy: looks like a tool server to the agent and a client to the real ones.
 
 Only tools are proxied. Resources and prompts are not exposed, so they cannot be
 used to get around the policy.
@@ -9,7 +9,6 @@ import logging
 from collections.abc import Sequence
 from typing import Any
 
-import anyio
 from mcp import Client, MCPError
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
@@ -31,8 +30,14 @@ from bufferstop.finish import finish
 from bufferstop.models import Action, Decision, ToolCall
 from bufferstop.policy import PolicyEngine, RunningCall
 from bufferstop.proxy.results import check_description, check_result
-from bufferstop.proxy.tool_lock import ToolLock, list_all
-from bufferstop.proxy.upstream import DirectUpstream, Upstream
+from bufferstop.proxy.tool_lock import ToolLock
+from bufferstop.proxy.upstream import (
+    ONLY_SERVER,
+    DirectUpstream,
+    ListingError,
+    ToolServers,
+    Upstream,
+)
 from bufferstop.stop import StopSwitch
 
 logger = logging.getLogger(__name__)
@@ -61,7 +66,6 @@ _CHECK_CANCELLED = Decision(
     rule="check_cancelled",
     reason="The agent cancelled the call before it was checked, so it did not run.",
 )
-_LIST_TIMEOUT = 30
 _MAX_ACTIVE = 100  # Calls at the same time in one session, to limit what an agent can use up.
 _TOO_MANY = Decision(
     action=Action.DENY,
@@ -77,7 +81,7 @@ _CANCELLED = Decision(
 
 
 def create_proxy(
-    upstream: Client | Upstream,
+    upstream: Client | Upstream | ToolServers,
     engine: PolicyEngine,
     audit: AuditLog,
     approver: Approver | None = None,
@@ -87,10 +91,15 @@ def create_proxy(
 ) -> Server[Any]:
     """Create a proxy for one agent session. `upstream` must already be connected.
 
+    All tool servers share the engine, so what one server returned restricts calls to another.
     Without an approver, calls that need approval are blocked. Without a lock from a
     file, a tool is only compared with its first appearance in the session.
     """
-    server = DirectUpstream(upstream) if isinstance(upstream, Client) else upstream
+    if isinstance(upstream, Client):
+        upstream = DirectUpstream(upstream)
+    servers = (
+        upstream if isinstance(upstream, ToolServers) else ToolServers({ONLY_SERVER: upstream})
+    )
     tool_lock = lock or ToolLock()
     active = 0
     flagged: set[str] = set()  # Tools whose description was already logged.
@@ -121,9 +130,11 @@ def create_proxy(
                 flagged.add(tool.name)
 
     async def fetch_and_review() -> list[Tool]:
-        with anyio.fail_after(_LIST_TIMEOUT):
-            async with server.session() as client:
-                tools = await list_all(client)
+        tools, failed = await servers.list_tools()
+        for name, exc in failed.items():
+            _log_failure(f"Could not list the tools of {name or 'the tool server'}", exc)
+        if failed and not tools:
+            raise ListingError("no tool server gave a list")
         return await review(tools)
 
     async def ensure_checked(call: ToolCall) -> str | None:
@@ -138,7 +149,7 @@ def create_proxy(
             if await _is_stopped(switches):
                 await _log_denial(call, _STOPPED)
                 return _STOPPED.reason
-            await fetch_and_review()
+            await review(await servers.list_from(call.name))
         except asyncio.CancelledError:
             await _log_denial(call, _CHECK_CANCELLED)
             raise
@@ -176,7 +187,8 @@ def create_proxy(
         try:
             tools = await fetch_and_review()
         except Exception as exc:
-            _log_failure("Could not list and check the tools", exc)
+            if not isinstance(exc, ListingError):  # Logged for each server already.
+                _log_failure("Could not list and check the tools", exc)
             raise MCPError(INTERNAL_ERROR, "The tools could not be listed and checked.") from None
         # A new result, because the server's other fields were not checked.
         return ListToolsResult(tools=tools)
@@ -209,14 +221,14 @@ def create_proxy(
 
         may_still_run = False
         try:
-            async with server.session() as client:
+            async with servers.connected(call.name) as send:
                 # Nothing may be awaited between this check and sending the call.
                 refused = await late_refusal(call, outcome)
                 if refused is not None:
                     return _blocked(refused.reason)
                 engine.record_sent(outcome)
                 may_still_run = True  # Until the server answers, even if the agent gives up.
-                result = await client.call_tool(call.name, call.arguments)
+                result = await send(call.arguments)
                 may_still_run = False
         except Exception as exc:
             if isinstance(exc, MCPError) and not isinstance(exc, _NO_ANSWER):

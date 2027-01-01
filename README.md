@@ -62,6 +62,45 @@ argument you did not name is blocked. Otherwise a limit on `to` could be avoided
       body: {any: true}                         # Allowed with any value, or left out.
 ```
 
+### Several tool servers
+
+An attack often uses more than one server: one returns the poisoned web page, another the customer
+record, and a third sends the email. Separate gateways do not know about each other, so put all the
+servers of one agent behind the same gateway. List them in a file:
+
+```yaml
+# servers.yaml
+version: 1
+servers:
+  web:
+    command: [uvx, mcp-server-fetch]
+  notes:
+    command: [~/notes-server/.venv/bin/python, ~/notes-server/server.py]
+    sandbox:                # like --sandbox; also takes write and network
+      read: [~/notes-server, ~/notes]
+  crm:
+    url: https://crm.example.com/mcp
+    token_env: CRM_TOKEN    # like --url-token-env
+```
+
+```bash
+uv run bufferstop --policy policy.yaml --servers servers.yaml
+```
+
+- The agent and the policy know each tool by its server, two underscores and its own name, such as
+  `crm__read_customer`. Server names have up to 20 lower-case letters, digits and hyphens.
+- All servers share one session, so the data-flow rule and [chains](#tool-call-chains) work across
+  them. One `--tools-lock`, `--stop-file` and audit log cover them all.
+- Each server gets only the environment variables listed under its own `env`.
+- Every server must answer at the start. If one fails later, its tools are missing until it works
+  again and the others carry on. A server started with a command needs a restart of the gateway.
+- Relative paths start from the folder where you run the gateway.
+- A sandboxed server must not be able to change the files that start another one. Bufferstop checks
+  the program and script files named in the other commands, but not everything those programs load.
+
+An agent that also connects to a server directly goes around the gateway, so remove those
+connections from its settings.
+
 ## Approve calls from a web page
 
 Tools marked `require_approval` can wait for a person. You need Node 20.19 or later to build the page.
@@ -185,6 +224,7 @@ depend on detecting the injection.
 **Limits**
 
 - It relies on correct labels, and on the agent having no other route to its tools or the network.
+  Put [all its tool servers](#several-tool-servers) behind one gateway.
 - It is deliberately strict: some legitimate workflows will be blocked.
 - It does not stop private data being sent out before any untrusted content is seen.
 - Without `--api-url`, `require_approval` simply blocks the call.
@@ -314,6 +354,7 @@ Redis and OpenTelemetry are left out until there is a clear need.
 bufferstop/
 ├── src/bufferstop/
 │   ├── main.py            # Command line
+│   ├── servers.py         # Which tool servers to start or connect to
 │   ├── models.py          # Shared types: Action, Label, ToolCall, Decision
 │   ├── policy/            # YAML format, decision engine and tool call chains
 │   ├── proxy/             # MCP proxy and tool lock
@@ -347,6 +388,7 @@ Planned: Docker files.
 - [x] **4. Evaluation:** attack dataset with published results, including misses
 - [x] **5a. Streamable HTTP:** for tool servers and agents
 - [ ] **5b. WebSocket**
+- [x] **5c. Several tool servers** behind one gateway, sharing one session
 - [x] **6a. Process sandbox** for tool servers on Linux
 - [x] **6b. Single file to install**
 - [x] **7. Demos:** the five scenarios below, with a [video](docs/demo.mp4)
