@@ -1,7 +1,9 @@
 """The single-file program, when BUFFERSTOP_TEST_PROGRAM names it. See binary/."""
 
 import asyncio
+import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -103,3 +105,23 @@ def test_ends_when_the_agent_leaves(tmp_path: Path) -> None:
     gateway.stdin.close()
     assert gateway.wait(15) == 0
     assert not list(tmp_path.glob("_MEI*"))
+
+
+def test_runs_the_hook(tmp_path: Path) -> None:
+    options = ["--policy", POLICY, "--memory", str(tmp_path / "memory")]
+    settings = subprocess.run(  # noqa: S603
+        [PROGRAM, "hook", *options, "--settings"], capture_output=True, text=True, check=True
+    )
+    command = json.loads(settings.stdout)["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    event = {
+        "hook_event_name": "PreToolUse",
+        "session_id": "without-a-record",
+        "tool_name": "WebFetch",
+        "tool_input": {"url": "https://a.example"},
+        "tool_use_id": "toolu_1",
+    }
+    done = subprocess.run(  # noqa: S603
+        shlex.split(command), input=json.dumps(event), capture_output=True, text=True, check=True
+    )
+    answer = json.loads(done.stdout)["hookSpecificOutput"]
+    assert answer["permissionDecision"] == "ask"

@@ -1,0 +1,73 @@
+"""What the tools that are built into Claude Code do."""
+
+from typing import Any
+
+from bufferstop.agent.shell import reaches_network
+from bufferstop.models import Label
+from bufferstop.policy.destinations import is_trusted
+from bufferstop.policy.schema import AgentToolsRule
+
+_NOTHING: frozenset[Label] = frozenset()
+# A tool that is not known here may be new, so nothing good is assumed about it.
+_ANYTHING = frozenset({Label.UNTRUSTED, Label.PRIVATE, Label.EXTERNAL})
+_PRIVATE = frozenset({Label.PRIVATE})
+_SHELLS = frozenset({"Bash", "Monitor", "PowerShell"})
+WRITES_FILES = frozenset({"Edit", "MultiEdit", "NotebookEdit", "Write"})
+_KNOWN: dict[str, frozenset[Label]] = {
+    "WebFetch": frozenset({Label.UNTRUSTED, Label.EXTERNAL}),
+    "WebSearch": frozenset({Label.UNTRUSTED}),
+    "ReadNotifications": frozenset({Label.UNTRUSTED}),
+    **dict.fromkeys(("Glob", "Grep", "LSP", "NotebookRead", "Read"), _PRIVATE),
+    **dict.fromkeys(WRITES_FILES, _NOTHING),
+    # These talk to the person, plan, or start subagents, whose own calls are checked too.
+    **dict.fromkeys(
+        (
+            "Agent",
+            "AskUserQuestion",
+            "BashOutput",
+            "EndConversation",
+            "EnterPlanMode",
+            "EnterWorktree",
+            "ExitPlanMode",
+            "ExitWorktree",
+            "KillShell",
+            "ListAgents",
+            "ListMcpResourcesTool",
+            "ReportFindings",
+            "ScheduleWakeup",
+            "Skill",
+            "SubagentHandback",
+            "Task",
+            "TaskCreate",
+            "TaskGet",
+            "TaskList",
+            "TaskOutput",
+            "TaskStop",
+            "TaskUpdate",
+            "TodoWrite",
+            "ToolSearch",
+            "WaitForMcpServers",
+        ),
+        _NOTHING,
+    ),
+}
+
+
+def labels_of(tool: str, arguments: dict[str, Any], rule: AgentToolsRule) -> frozenset[Label]:
+    for name in (tool, _server_of(tool)):
+        if name is not None and name in rule.labels:
+            return rule.labels[name]
+    if tool in _SHELLS:
+        command = arguments.get("command")
+        if isinstance(command, str) and not reaches_network(command):
+            return _PRIVATE
+        return _ANYTHING
+    if tool == "WebFetch" and is_trusted(arguments.get("url"), rule.trusted_sites):
+        return _NOTHING
+    return _KNOWN.get(tool, _ANYTHING)
+
+
+def _server_of(tool: str) -> str | None:
+    """`mcp__docs` for `mcp__docs__search`, so that one line covers all tools of a server."""
+    parts = tool.split("__")
+    return "__".join(parts[:2]) if parts[0] == "mcp" and len(parts) > 2 else None
