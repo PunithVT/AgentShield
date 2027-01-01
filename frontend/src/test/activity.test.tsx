@@ -59,6 +59,20 @@ test("a burst larger than one page leaves no gap and keeps older pages", async (
   expect(shownIds()).toEqual(descending(250, 1));
 }, 15_000);
 
+test("calls that were only watched are not shown as plainly allowed", async () => {
+  server.events = [
+    auditEvent(1, { rule: "would_deny:data_flow" }),
+    auditEvent(2, { rule: "would_ask:tool_requires_approval" }),
+    auditEvent(3, { rule: "would_change:sensitive_result_redacted" }),
+  ];
+  render(<Activity api={api} />);
+  const row = (id: number) => screen.getByText(`tool_${id}`).closest("tr");
+  await screen.findByText("tool_1");
+  expect(row(1)).toHaveTextContent("Would block");
+  expect(row(2)).toHaveTextContent("Would need approval");
+  expect(row(3)).toHaveTextContent("Would change result");
+});
+
 test("filters by decision and exact tool name", async () => {
   server.events = [
     auditEvent(1, { tool: "send_email", action: "deny" }),

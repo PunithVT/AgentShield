@@ -19,13 +19,14 @@ class AuditLog(Protocol):
 class JsonlAuditLog:
     """Appends one JSON object per decision to a file only the owner can read."""
 
-    def __init__(self, path: Path, session: str) -> None:
+    def __init__(self, path: Path, session: str, *, watch: bool = False) -> None:
         self._session = session
+        self._mode = {"mode": "watch"} if watch else {}
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         self._file = os.fdopen(fd, "a", encoding="utf-8")
 
     async def write(self, call: ToolCall, decision: Decision, seen: frozenset[Label]) -> None:
-        event = {"time": datetime.now(UTC).isoformat()}
+        event: dict[str, Any] = {"time": datetime.now(UTC).isoformat()} | self._mode
         event |= _event(self._session, call, decision, seen)
         self._file.write(json.dumps(event) + "\n")
         self._file.flush()
