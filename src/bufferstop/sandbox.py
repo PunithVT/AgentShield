@@ -37,6 +37,10 @@ class Sandbox:
         """Whether a program in the sandbox can change or replace the path."""
         return any(_contains(folder, path) for folder in self.write)
 
+    def can_replace(self, path: Path) -> bool:
+        """Like `can_change`, but not for a path that is shared as writable itself."""
+        return any(_contains(folder, path, strictly=True) for folder in self.write)
+
     def find_linked(self, files: Iterable[str]) -> tuple[str, str] | None:
         """Find one the sandbox can change under a second name, a hard link. Return both names."""
         known = {}
@@ -68,7 +72,9 @@ class Sandbox:
         """Return the command that runs `command` in the sandbox, or raise ConfigError."""
         program = shutil.which("bwrap")
         if program is None:
-            raise ConfigError("--sandbox needs Linux with bubblewrap (the bwrap command) installed")
+            raise ConfigError(
+                "the sandbox needs Linux with bubblewrap (the bwrap command) installed"
+            )
         for folder in os.get_exec_path():
             # The server could leave its own "bwrap" there, which the next start would run.
             if self.can_change(Path(folder, "bwrap")):
@@ -89,7 +95,7 @@ class Sandbox:
             options += ["--ro-bind-try", setting, setting]
         options += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]  # noqa: S108
         for path in (*self.read, *self.write):
-            if any(_contains(folder, path, strictly=True) for folder in self.write):
+            if self.can_replace(path):
                 # The server could replace it with a link to any other place, which the
                 # next start would then share.
                 raise ConfigError(f"{path} cannot be shared on its own: its folder is writable")

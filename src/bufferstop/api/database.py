@@ -78,6 +78,7 @@ class ApprovalRow(Base):
     __table_args__ = (
         Index("ix_approvals_status_created_at", "status", "created_at"),
         Index("ix_approvals_session_status", "session", "status"),
+        Index("ix_approvals_decided_at", "decided_at"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -91,6 +92,32 @@ class ApprovalRow(Base):
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
     expires_at: Mapped[datetime] = mapped_column(UtcDateTime)
     decided_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+
+
+class DrillRow(Base):
+    """A made-up request that tests the approver. Once shown, it has an approval with the same id.
+
+    No gateway knows that id, so nothing can run when a drill is approved.
+    """
+
+    __tablename__ = "drills"
+    __table_args__ = (Index("ix_drills_state_ends_at", "state", "ends_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    state: Mapped[str] = mapped_column(String(20))
+    due_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    # When a planned drill is dropped, when a shown one expires, or when it was answered.
+    ends_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    session: Mapped[str] = mapped_column(String(100))
+    tool: Mapped[str] = mapped_column(String(200))
+    rule: Mapped[str] = mapped_column(String(100))
+    reason: Mapped[str] = mapped_column(Text)
+    timeout_seconds: Mapped[int] = mapped_column(Integer)
+    # These can be sensitive, so they are null once the drill has ended.
+    argument: Mapped[str | None] = mapped_column(Text)
+    arguments: Mapped[str | None] = mapped_column(Text)
+    was: Mapped[str | None] = mapped_column(Text)
+    became: Mapped[str | None] = mapped_column(Text)
 
 
 class StopRow(Base):

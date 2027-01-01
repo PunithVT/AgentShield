@@ -1,6 +1,6 @@
-import type { Action, ApprovalStatus } from "./api";
+import type { Action, ApprovalStatus, AuditEvent, DrillState } from "./api";
 import { shortenSession } from "./format";
-import { CheckIcon, ClockIcon, CrossIcon } from "./icons";
+import { CheckIcon, ClockIcon, CrossIcon, WarningIcon } from "./icons";
 import { ServerText } from "./ServerText";
 
 export function OutcomeLabel({ status }: { status: ApprovalStatus }) {
@@ -38,6 +38,29 @@ export function OutcomeLabel({ status }: { status: ApprovalStatus }) {
   }
 }
 
+export function DrillLabel({ drill }: { drill: DrillState }) {
+  switch (drill) {
+    case "caught":
+      return (
+        <span className="label good">
+          <CheckIcon /> Drill caught
+        </span>
+      );
+    case "missed":
+      return (
+        <span className="label bad">
+          <CrossIcon /> Drill missed
+        </span>
+      );
+    case "unanswered":
+      return (
+        <span className="label">
+          <ClockIcon /> Drill expired
+        </span>
+      );
+  }
+}
+
 export const ACTION_NAMES: Record<Action, string> = {
   allow: "Allowed",
   deny: "Blocked",
@@ -65,6 +88,25 @@ export function ActionLabel({ action }: { action: Action }) {
         </span>
       );
   }
+}
+
+/** What a gateway started with --watch would have done. These calls did run. */
+const WATCHED: [prefix: string, name: string][] = [
+  ["would_deny:", "Would block"],
+  ["would_ask:", "Would need approval"],
+  ["would_change:", "Would change result"],
+];
+
+export function EventLabel({ event }: { event: AuditEvent }) {
+  const watched = WATCHED.find(([prefix]) => event.rule.startsWith(prefix));
+  if (event.action !== "allow" || watched === undefined) {
+    return <ActionLabel action={event.action} />;
+  }
+  return (
+    <span className="label waiting">
+      <WarningIcon /> {watched[1]}
+    </span>
+  );
 }
 
 /** A shortened session id. The full one is in the tooltip. */

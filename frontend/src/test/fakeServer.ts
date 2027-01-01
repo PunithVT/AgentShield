@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 
-import type { Approval, AuditEvent, StopState } from "../api";
+import type { Approval, AuditEvent, DrillChange, DrillScore, StopState } from "../api";
 
 export const TOKEN = "operator-token";
 
@@ -16,6 +16,9 @@ export function approval(id: string, change: Partial<Approval> = {}): Approval {
     created_at: new Date(Date.now()).toISOString(),
     expires_at: new Date(Date.now() + 300_000).toISOString(),
     decided_at: null,
+    approve_from: null,
+    drill: null,
+    drill_change: null,
     ...change,
   };
 }
@@ -46,6 +49,9 @@ export class FakeServer {
   approvals: Approval[] = [];
   events: AuditEvent[] = [];
   stop: StopState = { stopped: false, changed_at: null };
+  drillScore: DrillScore = { enabled: false, caught: 0, missed: 0, slowed: false };
+  /** The requests that are drills, by id. */
+  drills = new Map<string, DrillChange>();
   calls: Call[] = [];
   offline = false;
   token = TOKEN;
@@ -81,6 +87,7 @@ export class FakeServer {
       }
       return json(200, this.stop);
     }
+    if (url.pathname === "/api/drills") return json(200, this.drillScore);
     const limit = Number(url.searchParams.get("limit") ?? 50);
 
     if (url.pathname === "/api/approvals") {
@@ -110,7 +117,12 @@ export class FakeServer {
     if (found.status !== "pending") return json(409, { detail: "Already decided" });
     found.status = (body as { decision: string }).decision === "approve" ? "approved" : "denied";
     found.decided_at = new Date(Date.now()).toISOString();
-    return json(200, found);
+    const change = this.drills.get(found.id);
+    if (change === undefined) return json(200, found);
+    found.drill = found.status === "denied" ? "caught" : "missed";
+    this.drillScore[found.drill] += 1;
+    this.drillScore.slowed = found.drill === "missed";
+    return json(200, { ...found, drill_change: change });
   }
 }
 

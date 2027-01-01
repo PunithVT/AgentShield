@@ -1,4 +1,4 @@
-import type { Approval, Decision } from "./api";
+import type { Approval, Decision, DrillState } from "./api";
 
 /**
  * How a request left the queue. "gone" means the server stopped listing it as
@@ -22,14 +22,16 @@ export interface Entry {
   /** Whether an answer was lost, so that the server may have used a decision. */
   unconfirmed: boolean;
   outcome: Outcome | null;
+  /** Set if our decision showed that the request was a drill. */
+  drill: DrillState | null;
   finishedAt: number | null;
 }
 
 export type QueueAction =
   | { type: "polled"; pending: Approval[]; now: number; hidden: boolean }
   | { type: "sending"; id: string; decision: Decision }
-  | { type: "failed"; id: string; problem: string }
-  | { type: "finished"; id: string; outcome: Outcome; now: number }
+  | { type: "failed"; id: string; problem: string; unconfirmed: boolean }
+  | { type: "finished"; id: string; outcome: Outcome; drill?: DrillState | null; now: number }
   | { type: "clear"; now: number };
 
 const KEEP_FINISHED_MS = 60_000;
@@ -67,13 +69,14 @@ export function queueReducer(entries: Entry[], action: QueueAction): Entry[] {
       return update(entries, action.id, {
         sending: null,
         problem: action.problem,
-        unconfirmed: true,
+        ...(action.unconfirmed && { unconfirmed: true }),
       });
     case "finished":
       return update(entries, action.id, {
         sending: null,
         problem: null,
         outcome: action.outcome,
+        drill: action.drill ?? null,
         finishedAt: action.now,
       });
     case "clear":
@@ -86,12 +89,12 @@ function update(entries: Entry[], id: string, change: Partial<Entry>): Entry[] {
 }
 
 function merge(entries: Entry[], pending: Approval[], now: number): Entry[] {
-  const listed = new Set(pending.map((approval) => approval.id));
+  const listed = new Map(pending.map((approval) => [approval.id, approval]));
   const known = new Set(entries.map((entry) => entry.approval.id));
   const kept = entries.map((entry): Entry => {
-    if (entry.outcome !== null || entry.sending !== null || listed.has(entry.approval.id)) {
-      return entry;
-    }
+    if (entry.outcome !== null || entry.sending !== null) return entry;
+    const latest = listed.get(entry.approval.id);
+    if (latest !== undefined) return { ...entry, approval: latest };
     const outcome = isExpired(entry.approval, now) ? "expired" : "gone";
     return { ...entry, problem: null, outcome, finishedAt: now };
   });
@@ -107,6 +110,7 @@ function merge(entries: Entry[], pending: Approval[], now: number): Entry[] {
         sent: [],
         unconfirmed: false,
         outcome: null,
+        drill: null,
         finishedAt: null,
       }),
     );

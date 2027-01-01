@@ -5,6 +5,7 @@ import asyncio
 import logging
 import os
 import sys
+from collections.abc import Coroutine
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
@@ -15,23 +16,28 @@ from mcp import MCPError
 from mcp.types import Tool
 from pydantic import ValidationError
 
-from bufferstop.api_client import ApiClient, check_url
+from bufferstop.api_client import ApiClient
 from bufferstop.approval import MAX_TIMEOUT, MIN_TIMEOUT, ApiApprover, Approver
 from bufferstop.audit import ApiAuditLog, AuditLog, JsonlAuditLog
 from bufferstop.policy import Policy, PolicyEngine, PolicyError, load_policy
+from bufferstop.policy.draft import draft_policy
 from bufferstop.proxy import create_proxy
 from bufferstop.proxy.results import check_description
-from bufferstop.proxy.tool_lock import ToolLock, ToolLockError, list_all, load_lock, save_lock
+from bufferstop.proxy.tool_lock import ToolLock, ToolLockError, load_lock, save_lock
+from bufferstop.proxy.upstream import ListingError
+from bufferstop.servers import Servers, check_names, from_options, load_servers
 from bufferstop.stop import ApiStop, StopFile, StopSwitch
 from bufferstop.text import clean
 from bufferstop.tokens import AGENT_TOKEN, GATEWAY_TOKEN, ConfigError, read_token
 from bufferstop.transport import (
     LOOPBACK,
     UpstreamError,
-    check_sandbox,
-    connect_upstream,
+    check_servers,
+    connect_servers,
+    describe,
     serve_agent,
 )
+from bufferstop.watch import report
 
 DEFAULT_AUDIT_LOG = Path("bufferstop-audit.jsonl")
 _LIST_ERRORS = (UpstreamError, MCPError, httpx2.HTTPError, ToolLockError, ValidationError)
@@ -39,10 +45,27 @@ _LIST_ERRORS = (UpstreamError, MCPError, httpx2.HTTPError, ToolLockError, Valida
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="bufferstop", description="Run an MCP tool server behind a security policy."
+        prog="bufferstop", description="Run MCP tool servers behind a security policy."
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {version('bufferstop')}")
-    parser.add_argument("--policy", type=Path, required=True, help="YAML policy file")
+    parser.add_argument("--policy", type=Path, metavar="FILE", help="YAML policy file")
+    parser.add_argument(
+        "--draft-policy",
+        type=Path,
+        metavar="FILE",
+        help="write a first policy for the server's tools to a new file, then exit",
+    )
+    parser.add_argument(
+        "--watch",
+        action="store_true",
+        help="only log what the policy would block. This gives no protection",
+    )
+    parser.add_argument(
+        "--watch-report",
+        type=Path,
+        metavar="FILE",
+        help="sum up what --watch wrote to this audit file, then exit",
+    )
     parser.add_argument(
         "--audit-log",
         type=Path,
@@ -88,6 +111,12 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--url", help="connect to a tool server over Streamable HTTP instead of starting one"
     )
     parser.add_argument(
+        "--servers",
+        type=Path,
+        metavar="FILE",
+        help="YAML file with several tool servers, which then share one session",
+    )
+    parser.add_argument(
         "--url-token-env",
         metavar="NAME",
         help="environment variable with the bearer token for --url",
@@ -124,10 +153,22 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("command", nargs="*", help="tool server command, after --")
     args = parser.parse_args(argv)
+    if sum(path is not None for path in (args.policy, args.draft_policy, args.watch_report)) != 1:
+        parser.error("give one of: --policy, --draft-policy or --watch-report")
+    if args.watch_report is not None:
+        if args.command or args.url is not None or args.servers is not None:
+            parser.error("--watch-report needs no tool server")
+        return args
+    if args.watch and (args.draft_policy is not None or args.update_lock):
+        parser.error("--watch does not work with --draft-policy or --update-lock")
+    if args.draft_policy is not None and args.tools_lock is not None:
+        parser.error("write the tool lock after you have reviewed the policy")
     if args.api_url is not None and args.audit_log is not None:
         parser.error("use --audit-log or --api-url, not both")
-    if (args.url is None) == (not args.command):
-        parser.error("give either a tool server command or --url")
+    if sum((args.url is not None, bool(args.command), args.servers is not None)) != 1:
+        parser.error("give one of: a tool server command, --url or --servers")
+    if args.servers is not None and (args.env or args.url_token_env or args.sandbox):
+        parser.error("with --servers, set env, token_env and sandbox for each server in the file")
     if args.url is not None and args.env:
         parser.error("--env only works with a tool server command")
     if args.url is None and args.url_token_env is not None:
@@ -140,12 +181,6 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         parser.error("--update-lock needs --tools-lock")
     if args.stop_file is not None and not args.stop_file.parent.is_dir():
         parser.error("the folder of --stop-file does not exist")
-    names = [*args.env, *([args.url_token_env] if args.url_token_env is not None else [])]
-    if any(name.upper().startswith("BUFFERSTOP_") for name in names):
-        parser.error("Bufferstop's own settings cannot be passed to the tool server")
-    missing = [name for name in names if name not in os.environ]
-    if missing:
-        parser.error(f"environment variables not set: {', '.join(missing)}")
     return args
 
 
@@ -156,18 +191,18 @@ def _port(value: str) -> int:
     return port
 
 
-def _check_connections(args: argparse.Namespace) -> None:
-    """Report mistakes before anything is started."""
-    writes_file = args.api_url is None and not args.update_lock
-    check_sandbox(args, (args.audit_log or DEFAULT_AUDIT_LOG) if writes_file else None)
-    if args.url is not None:
-        check_url(args.url, "the tool server URL")
-    if args.url_token_env is not None:
-        token = os.environ[args.url_token_env]
-        if not token or not all("!" <= char <= "~" for char in token):
-            raise ConfigError(f"{args.url_token_env} must be ASCII characters without spaces")
+def _load_servers(args: argparse.Namespace, policy: Policy | None) -> Servers:
+    """Read which servers to use, and report mistakes before anything is started."""
+    servers = from_options(args) if args.servers is None else load_servers(args.servers)
+    if policy is not None:
+        check_names(policy, servers)
+    files = [args.policy, args.draft_policy, args.servers, args.tools_lock, args.stop_file]
+    if args.api_url is None and not args.update_lock and policy is not None:
+        files.append(args.audit_log or DEFAULT_AUDIT_LOG)
+    check_servers(servers, [file for file in files if file is not None])
     if args.listen is not None:
         read_token(os.environ, AGENT_TOKEN)
+    return servers
 
 
 def _approval_timeout(value: str) -> int:
@@ -177,18 +212,42 @@ def _approval_timeout(value: str) -> int:
     return seconds
 
 
-async def _update_lock(args: argparse.Namespace, policy: Policy) -> None:
-    engine = PolicyEngine(policy)
+async def _list_tools(servers: Servers) -> list[Tool]:
     tools: list[Tool] | None = None
+    failed: list[str] = []
+    problem = ""
     try:
-        async with connect_upstream(args) as upstream:
-            async with upstream.session() as client:
-                listed = await list_all(client)
-            tools = [tool for tool in listed if engine.is_visible(tool.name)]
-    except* _LIST_ERRORS as failed:  # The client can wrap errors in a group.
-        logging.getLogger(__name__).debug("Listing failed", exc_info=failed)
+        async with connect_servers(servers) as upstream:
+            tools, errors = await upstream.list_tools()
+            failed = [*errors]
+    except* _LIST_ERRORS as group:  # The client can wrap errors in a group.
+        logging.getLogger(__name__).debug("Listing failed", exc_info=group)
+        first = _first(group)
+        problem = str(first if isinstance(first, UpstreamError) else UpstreamError())
+    if failed:
+        # Leaving its tools out would block them all, and would look like a reviewed change.
+        raise ListingError(f"{describe(failed[0])} failed to list its tools")
     if tools is None:
-        raise ToolLockError("the tool server failed to list its tools")
+        raise ListingError(f"the tool server failed to list its tools: {problem}")
+    return tools
+
+
+async def _draft_policy(path: Path, servers: Servers) -> None:
+    tools = await _list_tools(servers)
+    text = draft_policy(tools, servers)
+    try:
+        with path.open("x", encoding="utf-8") as file:
+            file.write(text)
+    except FileExistsError:
+        raise PolicyError(f"{path} already exists, so it was left as it is") from None
+    print(f"Drafted a policy for {len(tools)} tools in {path}. Review it, then use it with:")
+    print(f"  --policy {path} --watch   to log what it would block, without blocking anything")
+    print(f"  --policy {path}           to enforce it")
+
+
+async def _update_lock(args: argparse.Namespace, policy: Policy, servers: Servers) -> None:
+    engine = PolicyEngine(policy)
+    tools = [tool for tool in await _list_tools(servers) if engine.is_visible(tool.name)]
     save_lock(args.tools_lock, tools)
     print(f"Locked {len(tools)} tools in {args.tools_lock}. Review the file before you use it.")
     for tool in tools:
@@ -199,6 +258,7 @@ async def _update_lock(args: argparse.Namespace, policy: Policy) -> None:
 async def _serve(
     args: argparse.Namespace,
     policy: Policy,
+    servers: Servers,
     lock: ToolLock | None,
     audit: AuditLog,
     approver: Approver | None = None,
@@ -206,18 +266,28 @@ async def _serve(
 ) -> None:
     if args.stop_file is not None:
         switches = (*switches, StopFile(args.stop_file))
-    async with connect_upstream(args) as upstream:
+    async with connect_servers(servers) as upstream:
         proxy = create_proxy(
-            upstream, PolicyEngine(policy), audit, approver, lock=lock, switches=switches
+            upstream,
+            PolicyEngine(policy),
+            audit,
+            approver,
+            lock=lock,
+            switches=switches,
+            watch=args.watch,
         )
         await serve_agent(proxy, args.listen)
 
 
 async def _serve_with_file(
-    args: argparse.Namespace, policy: Policy, lock: ToolLock | None, audit: JsonlAuditLog
+    args: argparse.Namespace,
+    policy: Policy,
+    servers: Servers,
+    lock: ToolLock | None,
+    audit: JsonlAuditLog,
 ) -> None:
     try:
-        await _serve(args, policy, lock, audit)
+        await _serve(args, policy, servers, lock, audit)
     finally:
         audit.close()
 
@@ -225,6 +295,7 @@ async def _serve_with_file(
 async def _serve_with_api(
     args: argparse.Namespace,
     policy: Policy,
+    servers: Servers,
     lock: ToolLock | None,
     client: ApiClient,
     session: str,
@@ -232,14 +303,14 @@ async def _serve_with_api(
     approver = ApiApprover(client, session, args.approval_timeout)
     try:
         audit = ApiAuditLog(client, session)
-        await _serve(args, policy, lock, audit, approver, (ApiStop(client),))
+        await _serve(args, policy, servers, lock, audit, approver, (ApiStop(client),))
     finally:
         await client.close()
 
 
-def _run_update(args: argparse.Namespace, policy: Policy) -> int:
+def _run_once(work: Coroutine[Any, Any, None]) -> int:
     try:
-        asyncio.run(_update_lock(args, policy))
+        asyncio.run(work)
     except KeyboardInterrupt:
         return 130
     return 0
@@ -251,19 +322,33 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
     session = uuid4().hex
     try:
+        if args.watch_report is not None:
+            print(report(args.watch_report))
+            return 0
+        if args.draft_policy is not None:
+            if args.draft_policy.exists():
+                raise PolicyError(f"{args.draft_policy} already exists, so it was left as it is")
+            servers = _load_servers(args, None)
+            return _run_once(_draft_policy(args.draft_policy, servers))
         policy = load_policy(args.policy)
-        _check_connections(args)
+        servers = _load_servers(args, policy)
         if args.update_lock:
-            return _run_update(args, policy)
+            return _run_once(_update_lock(args, policy, servers))
+        if args.watch:
+            print("bufferstop: watch only, nothing in the policy is enforced", file=sys.stderr)
         lock = load_lock(args.tools_lock) if args.tools_lock is not None else None
         if args.api_url is not None:
             client = ApiClient(args.api_url, read_token(os.environ, GATEWAY_TOKEN))
-            run = _serve_with_api(args, policy, lock, client, session)
+            run = _serve_with_api(args, policy, servers, lock, client, session)
         else:
             run = _serve_with_file(
-                args, policy, lock, JsonlAuditLog(args.audit_log or DEFAULT_AUDIT_LOG, session)
+                args,
+                policy,
+                servers,
+                lock,
+                JsonlAuditLog(args.audit_log or DEFAULT_AUDIT_LOG, session, watch=args.watch),
             )
-    except (PolicyError, ToolLockError, ConfigError, OSError) as exc:
+    except (PolicyError, ToolLockError, ConfigError, ListingError, OSError) as exc:
         print(f"bufferstop: {exc}", file=sys.stderr)
         return 2
     problem = ""
@@ -273,8 +358,10 @@ def main(argv: list[str] | None = None) -> int:
         return_code = 130
     except* OSError as failed:
         return_code, problem = 2, str(_first(failed))
-    except* (UpstreamError, MCPError, httpx2.HTTPError):
-        return_code, problem = 2, str(UpstreamError())
+    except* (UpstreamError, MCPError, httpx2.HTTPError) as failed:
+        error = _first(failed)
+        return_code = 2
+        problem = str(error if isinstance(error, UpstreamError) else UpstreamError())
     else:
         return_code = 0
     if problem:

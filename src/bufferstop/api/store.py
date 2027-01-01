@@ -2,15 +2,20 @@
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from random import Random, SystemRandom
 from uuid import uuid4
 
-from sqlalchemy import Engine, func, select, update
+from sqlalchemy import Engine, delete, func, select, update
 from sqlalchemy.orm import Session
 
-from bufferstop.api.database import ApprovalRow, EventRow, StopRow
+from bufferstop.api.database import ApprovalRow, DrillRow, EventRow, StopRow
+from bufferstop.api.drills import alter
 from bufferstop.api.schemas import (
     Approval,
     ApprovalState,
+    DrillChange,
+    DrillScore,
+    DrillState,
     Event,
     EventPage,
     NewApproval,
@@ -21,6 +26,14 @@ from bufferstop.approval import ApprovalStatus
 from bufferstop.models import Action
 
 MAX_PENDING_PER_SESSION = 20
+# A drill waits this long, so that it does not appear next to the request it copies.
+DRILL_DELAY = (60, 300)
+# A drill that no open page has asked for by then is dropped.
+DRILL_KEEP = timedelta(minutes=30)
+DRILL_EVERY_WHEN_SLOWED = 3
+SCORE_PERIOD = timedelta(days=30)
+SLOW_SECONDS = 10.0
+SLOW_PERIOD = timedelta(days=1)  # At most, if no other drill is caught before that.
 
 
 class NotFoundError(Exception):
@@ -35,6 +48,10 @@ class TooManyPendingError(Exception):
     pass
 
 
+class TooSoonError(Exception):
+    """After a missed drill, each request must be looked at for a while before it is approved."""
+
+
 def utc_now() -> datetime:
     return datetime.now(UTC)
 
@@ -45,13 +62,24 @@ class Store:
     Errors are raised after the transaction ends, so they never undo that.
     """
 
-    def __init__(self, engine: Engine, clock: Callable[[], datetime] = utc_now) -> None:
-        self._engine = engine
+    def __init__(
+        self,
+        engine: Engine,
+        clock: Callable[[], datetime] = utc_now,
+        *,
+        drill_every: int = 0,
+        drill_delay: tuple[float, float] = DRILL_DELAY,
+        random: Random | None = None,
+    ) -> None:
+        self.engine = engine
         self._clock = clock
+        self._drill_every = drill_every
+        self._drill_delay = drill_delay
+        self._random = random or SystemRandom()
 
     def add_event(self, event: NewEvent) -> Event:
         row = EventRow(time=self._clock(), **event.model_dump(mode="json"))
-        with Session(self._engine) as db, db.begin():
+        with Session(self.engine) as db, db.begin():
             db.add(row)
             db.flush()
             return Event.model_validate(row)
@@ -66,7 +94,7 @@ class Store:
             query = query.where(EventRow.action == action.value)
         if tool is not None:
             query = query.where(EventRow.tool == tool)
-        with Session(self._engine) as db:
+        with Session(self.engine) as db:
             items = [Event.model_validate(row) for row in db.scalars(query)]
         more = len(items) > limit
         items = items[:limit]
@@ -74,11 +102,11 @@ class Store:
 
     def get_stop(self) -> StopState:
         """Raises if the row is missing, so that the gateway blocks calls."""
-        with Session(self._engine) as db:
+        with Session(self.engine) as db:
             return StopState.model_validate(db.get_one(StopRow, 1))
 
     def set_stop(self, stopped: bool) -> StopState:
-        with Session(self._engine) as db, db.begin():
+        with Session(self.engine) as db, db.begin():
             # Locked, so that a stop and a restart at the same moment happen one after
             # the other and neither answers with the other's result.
             row = db.get_one(StopRow, 1, with_for_update=True)
@@ -89,8 +117,8 @@ class Store:
             return StopState.model_validate(row)
 
     def add_approval(self, new: NewApproval) -> ApprovalState:
-        with Session(self._engine) as db, db.begin():
-            if self._engine.dialect.name == "postgresql":
+        with Session(self.engine) as db, db.begin():
+            if self.engine.dialect.name == "postgresql":
                 # Parallel requests could otherwise all count before any of them adds.
                 # SQLite already allows one writer at a time.
                 db.execute(select(func.pg_advisory_xact_lock(func.hashtext(new.session))))
@@ -98,7 +126,7 @@ class Store:
             pending = db.scalar(
                 select(func.count())
                 .select_from(ApprovalRow)
-                .where(ApprovalRow.session == new.session, _is_pending)
+                .where(ApprovalRow.session == new.session, _is_pending, ~_is_drill)
             )
             created = None
             if (pending or 0) < MAX_PENDING_PER_SESSION:
@@ -113,14 +141,16 @@ class Store:
                 db.add(row)
                 db.flush()
                 created = ApprovalState.model_validate(row)
+                self._plan_drill(db, new, now)
         if created is None:
             raise TooManyPendingError
         return created
 
     def get_approval(self, approval_id: str) -> Approval:
-        with Session(self._engine) as db, db.begin():
+        """For gateways, which must not learn about drills."""
+        with Session(self.engine) as db, db.begin():
             self._expire_old(db)
-            found = _find(db, approval_id)
+            found = None if db.get(DrillRow, approval_id) else _find(db, approval_id)
         if found is None:
             raise NotFoundError
         return found
@@ -133,13 +163,19 @@ class Store:
             query = query.order_by(ApprovalRow.created_at, ApprovalRow.id)
         else:
             query = query.order_by(ApprovalRow.created_at.desc(), ApprovalRow.id.desc())
-        with Session(self._engine) as db, db.begin():
-            self._expire_old(db)
-            return [Approval.model_validate(row) for row in db.scalars(query)]
+        with Session(self.engine) as db, db.begin():
+            now = self._expire_old(db)
+            if status is ApprovalStatus.PENDING:
+                self._show_due_drills(db, now)
+            items = [Approval.model_validate(row) for row in db.scalars(query)]
+            self._add_drill_details(db, items)
+            return items
 
     def decide(self, approval_id: str, status: ApprovalStatus) -> Approval:
-        with Session(self._engine) as db, db.begin():
+        with Session(self.engine) as db, db.begin():
             now = self._expire_old(db)
+            if status is ApprovalStatus.APPROVED and self._is_too_soon(db, approval_id, now):
+                raise TooSoonError
             # One conditional update, so only one of two competing decisions can match.
             changed = db.scalars(
                 update(ApprovalRow)
@@ -148,6 +184,8 @@ class Store:
                 .returning(ApprovalRow.id)
             ).all()
             found = _find(db, approval_id)
+            if found is not None and changed:
+                self._score_drill(db, found, now)
         if found is None:
             raise NotFoundError
         if not changed:
@@ -156,22 +194,41 @@ class Store:
 
     def withdraw(self, approval_id: str) -> Approval:
         """Close a pending approval that no call is waiting for. A decided one is kept."""
-        with Session(self._engine) as db, db.begin():
+        with Session(self.engine) as db, db.begin():
             self._expire_old(db)
             db.execute(
                 update(ApprovalRow)
-                .where(ApprovalRow.id == approval_id, _is_pending)
+                .where(ApprovalRow.id == approval_id, _is_pending, ~_is_drill)
                 .values(status=ApprovalStatus.WITHDRAWN.value, arguments=None)
                 .execution_options(synchronize_session=False)
             )
-            found = _find(db, approval_id)
+            found = None if db.get(DrillRow, approval_id) else _find(db, approval_id)
         if found is None:
             raise NotFoundError
         return found
 
+    def drill_score(self) -> DrillScore:
+        since = self._clock() - SCORE_PERIOD
+        with Session(self.engine) as db:
+            counts = {
+                state: db.scalar(
+                    select(func.count())
+                    .select_from(DrillRow)
+                    .where(DrillRow.state == state.value, DrillRow.ends_at > since)
+                )
+                or 0
+                for state in _SCORED
+            }
+            return DrillScore(
+                enabled=self._drill_every > 0,
+                caught=counts[DrillState.CAUGHT],
+                missed=counts[DrillState.MISSED],
+                slowed=self._is_slowed(db),
+            )
+
     def expire_old(self) -> None:
         """Erase the arguments of overdue approvals, even if nobody asks for approvals."""
-        with Session(self._engine) as db, db.begin():
+        with Session(self.engine) as db, db.begin():
             self._expire_old(db)
 
     def _expire_old(self, db: Session) -> datetime:
@@ -183,10 +240,152 @@ class Store:
             .values(status=ApprovalStatus.EXPIRED.value, arguments=None)
             .execution_options(synchronize_session=False)
         )
+        db.execute(
+            delete(DrillRow)
+            .where(DrillRow.state == DrillState.PLANNED.value, DrillRow.ends_at <= now)
+            .execution_options(synchronize_session=False)
+        )
+        db.execute(
+            update(DrillRow)
+            .where(DrillRow.state == DrillState.SHOWN.value, DrillRow.ends_at <= now)
+            .values(state=DrillState.UNANSWERED.value, **_ERASED)
+            .execution_options(synchronize_session=False)
+        )
         return now
+
+    def _plan_drill(self, db: Session, new: NewApproval, now: datetime) -> None:
+        """Sometimes keep an altered copy of a request, to show it later."""
+        if self._drill_every == 0:
+            return
+        every = self._drill_every
+        if self._is_slowed(db):
+            every = min(every, DRILL_EVERY_WHEN_SLOWED)  # A chance to recover soon.
+        if self._random.random() * every >= 1:
+            return
+        # One at a time. Two gateways asking at the same moment could make two, which is harmless.
+        if db.scalar(select(DrillRow.id).where(DrillRow.state.in_(_OPEN)).limit(1)) is not None:
+            return
+        change = alter(new.arguments, self._random)
+        if change is None:
+            return
+        due = now + timedelta(seconds=self._random.uniform(*self._drill_delay))
+        db.add(
+            DrillRow(
+                id=str(uuid4()),
+                state=DrillState.PLANNED.value,
+                due_at=due,
+                ends_at=due + DRILL_KEEP,
+                session=new.session,
+                tool=new.tool,
+                rule=new.rule,
+                reason=new.reason,
+                timeout_seconds=new.timeout_seconds,
+                argument=change.argument,
+                arguments=change.arguments,
+                was=change.was,
+                became=change.became,
+            )
+        )
+
+    def _show_due_drills(self, db: Session, now: datetime) -> None:
+        """Turn due drills into approvals. Only an open page asks, so somebody may be looking."""
+        if self._drill_every == 0 or db.get_one(StopRow, 1).stopped:
+            return
+        due = select(DrillRow).where(
+            DrillRow.state == DrillState.PLANNED.value, DrillRow.due_at <= now
+        )
+        # Locked, so that two open pages do not both add it. SQLite ignores this, but there
+        # the expiry above already made this transaction the only writer.
+        for drill in db.scalars(due.with_for_update(skip_locked=True)).all():
+            drill.state = DrillState.SHOWN.value
+            drill.ends_at = now + timedelta(seconds=drill.timeout_seconds)
+            db.add(
+                ApprovalRow(
+                    id=drill.id,
+                    session=drill.session,
+                    tool=drill.tool,
+                    arguments=drill.arguments,
+                    rule=drill.rule,
+                    reason=drill.reason,
+                    status=ApprovalStatus.PENDING.value,
+                    created_at=now,
+                    expires_at=drill.ends_at,
+                    decided_at=None,
+                )
+            )
+        db.flush()
+
+    def _add_drill_details(self, db: Session, items: list[Approval]) -> None:
+        ended = [item.id for item in items if item.status is not ApprovalStatus.PENDING]
+        query = select(DrillRow.id, DrillRow.state).where(DrillRow.id.in_(ended))
+        states = {row.id: DrillState(row.state) for row in db.execute(query)}
+        slowed = self._is_slowed(db)
+        last = _last_decision(db) if slowed else None
+        for item in items:
+            if item.status is not ApprovalStatus.PENDING:
+                item.drill = states.get(item.id)
+            elif slowed:
+                item.approve_from = _approve_from(item, last)
+
+    def _score_drill(self, db: Session, found: Approval, now: datetime) -> None:
+        """If this was a drill, record the answer and tell the approver what was wrong."""
+        drill = db.get(DrillRow, found.id)
+        if drill is None:
+            return
+        caught = found.status is ApprovalStatus.DENIED
+        found.drill = DrillState.CAUGHT if caught else DrillState.MISSED
+        found.drill_change = DrillChange(
+            argument=drill.argument or "", was=drill.was or "", became=drill.became or ""
+        )
+        drill.state = found.drill.value
+        drill.ends_at = now
+        for column in _ERASED:
+            setattr(drill, column, None)
+
+    def _is_slowed(self, db: Session) -> bool:
+        """Whether the latest drill answered in the last day was missed."""
+        if self._drill_every == 0:
+            return False
+        latest = db.scalar(
+            select(DrillRow.state)
+            .where(DrillRow.state.in_([state.value for state in _SCORED]))
+            .where(DrillRow.ends_at > self._clock() - SLOW_PERIOD)
+            .order_by(DrillRow.ends_at.desc())
+            .limit(1)
+        )
+        return latest == DrillState.MISSED.value
+
+    def _is_too_soon(self, db: Session, approval_id: str, now: datetime) -> bool:
+        if not self._is_slowed(db):
+            return False
+        found = _find(db, approval_id)
+        if found is None or found.status is not ApprovalStatus.PENDING:
+            return False  # Reported as such by the caller.
+        return now < _approve_from(found, _last_decision(db))
 
 
 _is_pending = ApprovalRow.status == ApprovalStatus.PENDING.value
+_is_drill = ApprovalRow.id.in_(select(DrillRow.id))
+_OPEN = (DrillState.PLANNED.value, DrillState.SHOWN.value)
+_SCORED = (DrillState.CAUGHT, DrillState.MISSED)
+_ERASED: dict[str, None] = dict.fromkeys(("argument", "arguments", "was", "became"))
+
+
+def _last_decision(db: Session) -> datetime | None:
+    return db.scalar(
+        select(ApprovalRow.decided_at)
+        .where(ApprovalRow.decided_at.is_not(None))
+        .order_by(ApprovalRow.decided_at.desc())
+        .limit(1)
+    )
+
+
+def _approve_from(item: Approval, last_decision: datetime | None) -> datetime:
+    """Some time after the request appeared and after the previous decision."""
+    # A request that is only open for a short time must still be possible to approve.
+    lifetime = (item.expires_at - item.created_at).total_seconds()
+    wait = timedelta(seconds=min(SLOW_SECONDS, lifetime / 2))
+    return max(item.created_at, last_decision or item.created_at) + wait
 
 
 def _find(db: Session, approval_id: str) -> Approval | None:

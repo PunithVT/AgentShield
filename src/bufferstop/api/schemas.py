@@ -1,6 +1,7 @@
 """Request and response bodies of the HTTP API."""
 
 from datetime import datetime
+from enum import StrEnum
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
@@ -68,6 +69,22 @@ class ApprovalState(BaseModel):
     expires_at: datetime
 
 
+class DrillState(StrEnum):
+    PLANNED = "planned"
+    SHOWN = "shown"
+    CAUGHT = "caught"
+    MISSED = "missed"
+    UNANSWERED = "unanswered"
+
+
+class DrillChange(BaseModel):
+    """What was dangerous about a drill. Only sent once, with the answer to the decision."""
+
+    argument: str
+    was: str
+    became: str
+
+
 class Approval(ApprovalState):
     session: str
     tool: str
@@ -76,10 +93,24 @@ class Approval(ApprovalState):
     reason: str
     created_at: datetime
     decided_at: datetime | None
+    # After a missed drill: the first moment at which this request can be approved.
+    approve_from: datetime | None = None
+    # Null while the request is pending, because the approver must not be able to tell.
+    drill: DrillState | None = None
+    drill_change: DrillChange | None = None
 
 
 class ApprovalList(BaseModel):
     items: list[Approval]
+
+
+class DrillScore(BaseModel):
+    """How the approver did in the last 30 days."""
+
+    enabled: bool
+    caught: int
+    missed: int
+    slowed: bool
 
 
 class NewStop(BaseModel):

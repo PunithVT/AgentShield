@@ -27,6 +27,12 @@ benchmarked by us.
 - **A shared risk list.** The [OWASP Top 10 for Agentic Applications](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/)
   gives reviewers a common vocabulary.
 
+- **People stop reading approvals.** [In a test with 1,053 people](https://claude.com/blog/auto-mode-default-in-claude-code),
+  13.6% stopped a clearly dangerous request. [Over 40,000 rounds of a game](https://explainx.ai/blog/alex-wauters-ai-agent-approval-game-40000-plays-data-august-2026)
+  let about one threat in three through. Approval drills are our answer.
+  [LoopProof](https://github.com/ghazanfar18/loopproof), a small separate project, had the idea of
+  decoy approvals too.
+
 ## What this means for this project
 
 1. Make deterministic data-flow rules the core and explain them clearly.

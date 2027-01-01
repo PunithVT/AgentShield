@@ -1,9 +1,13 @@
 # Bufferstop
 
-A security gateway that sits between AI agents and their tools.
+An open-source MCP security gateway that sits between AI agents and their tools.
 
 Bufferstop assumes the model can be tricked. It enforces permissions outside
 the model, inspects data going in and out, and logs every decision.
+
+[Website](https://punithvt.github.io/bufferstop/) ·
+[The lethal trifecta, and how to stop it](https://punithvt.github.io/bufferstop/lethal-trifecta.html) ·
+[Protect your MCP server](https://punithvt.github.io/bufferstop/secure-mcp-server.html)
 
 > **Status:** early development, not ready for production. The MCP proxy, YAML policy,
 > data-flow rule, human approvals, kill switch, tool lock, sandbox, audit log, and checks for secrets,
@@ -22,7 +26,8 @@ is blocked. No LLM or API key is needed, and all data is fake.
 
 Four more [demo scenarios](#demo-scenarios) are in the [87-second video](docs/demo.mp4) (no sound).
 
-To protect your own MCP server, write a policy like [policies/default.yaml](policies/default.yaml) and run:
+To protect your own MCP server, [draft a policy](#start-with-a-drafted-policy) or write one like
+[policies/default.yaml](policies/default.yaml), then run:
 
 ```bash
 uv run bufferstop --policy policy.yaml -- your-server-command
@@ -30,6 +35,44 @@ uv run bufferstop --policy policy.yaml -- your-server-command
 
 The tool server does not inherit your environment variables. Pass the ones it needs
 with `--env NAME`.
+
+### Start with a drafted policy
+
+Bufferstop can write a first policy from your server's list of tools. It does not call any tool:
+
+```bash
+uv run bufferstop --draft-policy policy.yaml -- your-server-command
+```
+
+Review the file, above all the lines marked `CHECK`. The labels are guesses from the names of the
+tools and their arguments. Where a name leaves doubt the draft is strict, so expect to loosen it. A
+server can choose misleading names, so a draft is no proof that a tool is harmless.
+
+Then put the gateway in front of your agent with `--watch` and work as usual. It logs what the
+policy would do and does not block anything:
+
+```bash
+uv run bufferstop --policy policy.yaml --watch -- your-server-command
+uv run bufferstop --watch-report bufferstop-audit.jsonl
+```
+
+```text
+Watched 1 session, 5 log entries.
+With this policy enforced:
+
+    2 x  send_email: would be blocked (data_flow)
+         This session has handled untrusted content and private data, so sending data externally is restricted.
+```
+
+Correct the policy, and remove `--watch` when the report shows only calls that should be stopped.
+
+- **Watching gives no protection.** Denied tools run, secrets are passed on and nobody is asked for
+  approval. Only the [kill switch](#stop-everything), the limit of 100 calls at once and a failure
+  of the gateway itself, such as a full disk, still stop a call.
+- The report takes it that a person approves each request, and that a blocked call has no effect on
+  later ones. Once the policy is enforced, the agent may act differently.
+- `--draft-policy` and `--watch` also work with `--url` and `--servers`. With `--api-url`, the
+  activity page shows the watched calls instead of the report.
 
 ### Over HTTP
 
@@ -62,6 +105,45 @@ argument you did not name is blocked. Otherwise a limit on `to` could be avoided
       body: {any: true}                         # Allowed with any value, or left out.
 ```
 
+### Several tool servers
+
+An attack often uses more than one server: one returns the poisoned web page, another the customer
+record, and a third sends the email. Separate gateways do not know about each other, so put all the
+servers of one agent behind the same gateway. List them in a file:
+
+```yaml
+# servers.yaml
+version: 1
+servers:
+  web:
+    command: [uvx, mcp-server-fetch]
+  notes:
+    command: [~/notes-server/.venv/bin/python, ~/notes-server/server.py]
+    sandbox:                # like --sandbox; also takes write and network
+      read: [~/notes-server, ~/notes]
+  crm:
+    url: https://crm.example.com/mcp
+    token_env: CRM_TOKEN    # like --url-token-env
+```
+
+```bash
+uv run bufferstop --policy policy.yaml --servers servers.yaml
+```
+
+- The agent and the policy know each tool by its server, two underscores and its own name, such as
+  `crm__read_customer`. Server names have up to 20 lower-case letters, digits and hyphens.
+- All servers share one session, so the data-flow rule and [chains](#tool-call-chains) work across
+  them. One `--tools-lock`, `--stop-file` and audit log cover them all.
+- Each server gets only the environment variables listed under its own `env`.
+- Every server must answer at the start. If one fails later, its tools are missing until it works
+  again and the others carry on. A server started with a command needs a restart of the gateway.
+- Relative paths start from the folder where you run the gateway.
+- A sandboxed server must not be able to change the files that start another one. Bufferstop checks
+  the program and script files named in the other commands, but not everything those programs load.
+
+An agent that also connects to a server directly goes around the gateway, so remove those
+connections from its settings.
+
 ## Approve calls from a web page
 
 Tools marked `require_approval` can wait for a person. You need Node 20.19 or later to build the page.
@@ -88,6 +170,40 @@ The gateway token cannot approve anything. Never give the operator token, the `.
 the database to an agent. An agent that runs as your user and can read your files could take them.
 Arguments are erased once a request is decided or withdrawn, and within a minute after it expires.
 If the API is not running at that time, they are erased when it next starts.
+
+## Approval drills
+
+Bufferstop assumes the model can be tricked. Drills assume the person approving can be too. In
+[a test with 1,053 people](https://claude.com/blog/auto-mode-default-in-claude-code), only 13.6%
+stopped a clearly dangerous request from an AI agent, and about 5% did after 50 earlier prompts.
+
+Airports keep screeners alert by adding pictures of fake weapons to the X-ray images. Drills do the
+same for approvals: now and then, a copy of a real request appears with one dangerous change, such as
+`ana@examp1e.com` instead of `ana@example.com`. Try it, with a scripted agent and fake data:
+
+```bash
+(cd frontend && npm ci && npm run build)
+uv run python examples/approval_drill.py
+```
+
+To turn drills on, set `BUFFERSTOP_DRILL_EVERY=20` in `.env` for about one drill per 20 requests, and
+start the API with `--migrate` once.
+
+- **Nothing can run.** No gateway waits for a drill, so approving one has no effect.
+- **Deny it, and you caught it.** The page then shows what was changed, and your score for 30 days.
+- **Approve it, and approving slows down.** Each request then has to be open for 10 seconds (or half
+  its time limit, if shorter), counted from your previous decision, before it can be approved. The
+  API enforces this. It ends when you catch a drill, or after a day. Denying is never slowed down.
+
+**Limits**
+
+- Drills change email addresses, web addresses, file paths, commands, and SQL with a `WHERE`. Tools
+  without any of these get no drills.
+- A drill keeps a copy of the request's arguments after the real request is decided, for up to 35
+  minutes until it is shown, and then until it is answered or expires.
+- Real requests can look wrong too, so do not treat a strange one as "only a drill". Deny both.
+- The score belongs to the page, not to a person: everyone with the operator token shares it.
+- We have not measured how much drills improve attention.
 
 ## Install a single file
 
@@ -185,6 +301,7 @@ depend on detecting the injection.
 **Limits**
 
 - It relies on correct labels, and on the agent having no other route to its tools or the network.
+  Put [all its tool servers](#several-tool-servers) behind one gateway.
 - It is deliberately strict: some legitimate workflows will be blocked.
 - It does not stop private data being sent out before any untrusted content is seen.
 - Without `--api-url`, `require_approval` simply blocks the call.
@@ -346,13 +463,15 @@ Redis and OpenTelemetry are left out until there is a clear need.
 bufferstop/
 ├── src/bufferstop/
 │   ├── main.py            # Command line
+│   ├── servers.py         # Which tool servers to start or connect to
 │   ├── models.py          # Shared types: Action, Label, ToolCall, Decision
-│   ├── policy/            # YAML format, decision engine and tool call chains
+│   ├── policy/            # YAML format, drafts, decision engine and tool call chains
 │   ├── proxy/             # MCP proxy and tool lock
 │   ├── detectors/         # Secrets, personal data and prompt injection
 │   ├── audit/             # Audit log, to a file or the API
 │   ├── approval.py        # Waits for a person's decision
 │   ├── stop.py            # Kill switch
+│   ├── watch.py           # Watch-only mode and its report
 │   ├── sandbox.py         # Limits what a tool server can reach
 │   ├── transport.py       # Connections over stdio and HTTP
 │   └── api/               # FastAPI service, database and its Alembic migrations
@@ -377,8 +496,11 @@ Planned: Docker files.
 - [x] **3b. Kill switch, tool lock and tool call chains**
 - [x] **3c. Injection classifier:** a small model for what the rules miss
 - [x] **4. Evaluation:** attack dataset with published results, including misses
+- [x] **4b. Approval drills:** made-up requests that test the person approving
 - [x] **5a. Streamable HTTP:** for tool servers and agents
-- [ ] **5b. WebSocket**
+- **5b. WebSocket: left out.** It is not a standard MCP transport, and version 2 of the MCP Python SDK removed it
+- [x] **5c. Several tool servers** behind one gateway, sharing one session
+- [x] **5d. Easier start:** a drafted policy and a watch-only mode
 - [x] **6a. Process sandbox** for tool servers on Linux
 - [x] **6b. Single file to install**
 - [x] **7. Demos:** the five scenarios below, with a [video](docs/demo.mp4)

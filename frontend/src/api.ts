@@ -3,6 +3,23 @@
 export type Action = "allow" | "deny" | "require_approval";
 export type ApprovalStatus = "pending" | "approved" | "denied" | "expired" | "withdrawn";
 export type Decision = "approve" | "deny";
+export type DrillState = "caught" | "missed" | "unanswered";
+
+/** What was dangerous about a drill. */
+export interface DrillChange {
+  argument: string;
+  was: string;
+  became: string;
+}
+
+/** How the operator did on drills in the last 30 days. */
+export interface DrillScore {
+  enabled: boolean;
+  caught: number;
+  missed: number;
+  /** A drill was missed, so approving takes longer until one is caught. */
+  slowed: boolean;
+}
 
 export interface Approval {
   id: string;
@@ -15,6 +32,12 @@ export interface Approval {
   created_at: string;
   expires_at: string;
   decided_at: string | null;
+  /** The first moment at which it can be approved, or null for no limit. */
+  approve_from: string | null;
+  /** Set when the request turns out to have been a drill, which is only after it ended. */
+  drill: DrillState | null;
+  /** Only in the answer to a decision. */
+  drill_change: DrillChange | null;
 }
 
 export interface AuditEvent {
@@ -119,6 +142,14 @@ export class Api {
       throw new UnreachableError();
     }
     return body as Approval;
+  }
+
+  async drillScore(signal?: AbortSignal): Promise<DrillScore> {
+    const body = await this.json("/api/drills", signal);
+    if (typeof body !== "object" || body === null || !("slowed" in body)) {
+      throw new UnreachableError();
+    }
+    return body as DrillScore;
   }
 
   async stopState(signal?: AbortSignal): Promise<StopState> {

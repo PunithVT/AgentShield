@@ -148,6 +148,13 @@ class PolicyEngine:
         self._waiting.add(running)
         return running
 
+    def let_through(self, call: ToolCall) -> "RunningCall":
+        """For a denied call that runs because the gateway only watches.
+
+        With this policy it would not have run, so it must not influence later decisions.
+        """
+        return RunningCall(call.name, [], counted=False)
+
     def completed_since(self, running: "RunningCall") -> Decision | None:
         """Deny a recorded call if other calls have meanwhile made it the end of a chain."""
         for chain in running.watched:
@@ -173,6 +180,8 @@ class PolicyEngine:
         Leave this out if it is not known, for example after a lost connection.
         """
         self.record_sent(running)
+        if not running.counted:
+            return
         for chain in self._all_progress():
             chain.end(running.tool)
 
@@ -310,6 +319,7 @@ class RunningCall:
 
     tool: str
     watched: list[ChainProgress]
+    counted: bool = True  # Whether the session remembers it.
 
 
 def _destination_problem(rule: ToolRule, call: ToolCall) -> str | None:

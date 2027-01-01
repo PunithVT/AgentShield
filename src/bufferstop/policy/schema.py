@@ -285,10 +285,13 @@ class _StrictLoader(yaml.SafeLoader):
         return super().construct_mapping(node, deep=deep)
 
 
+def read_yaml(path: Path) -> Any:
+    # _StrictLoader extends SafeLoader, so it cannot build arbitrary objects.
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=_StrictLoader)  # noqa: S506
+
+
 def load_policy(path: Path) -> Policy:
     try:
-        # _StrictLoader extends SafeLoader, so it cannot build arbitrary objects.
-        data = yaml.load(path.read_text(encoding="utf-8"), Loader=_StrictLoader)  # noqa: S506
-        return Policy.model_validate(data)
+        return Policy.model_validate(read_yaml(path))
     except (OSError, UnicodeError, TypeError, yaml.YAMLError, ValidationError) as exc:
         raise PolicyError(f"cannot load policy {path}: {exc}") from exc
