@@ -5,7 +5,9 @@
 #            private   = returns sensitive data
 #            external  = can send data out
 #            destructive = changes or deletes something, or runs code
-# arguments: regular expressions that must match the whole value
+# arguments: limits on the arguments. Once one is named, calls with unnamed ones are denied
+#            pattern: "..." = regular expression that must match the whole value
+#            any: true      = allowed with any value, or left out
 # accepts:   secrets | personal_data, for a tool that is meant to receive them
 version: 1
 

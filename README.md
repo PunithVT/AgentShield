@@ -46,6 +46,20 @@ this machine can connect.
 Run one gateway for each agent. Everyone who connects to a gateway shares one session, and it keeps
 its `untrusted` and `private` marks until the gateway restarts.
 
+### Limit the arguments
+
+A tool can be limited to certain arguments and values. Once you name one argument, a call with any
+argument you did not name is blocked. Otherwise a limit on `to` could be avoided with `cc`:
+
+```yaml
+  send_email:
+    action: allow
+    labels: [external]
+    arguments:
+      to: {pattern: "[a-z.]+@example\\.com"}    # Required, and the whole value must match.
+      body: {any: true}                         # Allowed with any value, or left out.
+```
+
 ## Approve calls from a web page
 
 Tools marked `require_approval` can wait for a person. You need Node 20.19 or later to build the page.
@@ -71,7 +85,8 @@ down, it is blocked. Set your agent's own tool timeout higher than this.
 
 The gateway token cannot approve anything. Never give the operator token, the `.env` file or
 the database to an agent. An agent that runs as your user and can read your files could take them.
-Arguments are erased once a request is decided, expires or is withdrawn.
+Arguments are erased once a request is decided or withdrawn, and within a minute after it expires.
+If the API is not running at that time, they are erased when it next starts.
 
 ## Put the tool server in a sandbox
 

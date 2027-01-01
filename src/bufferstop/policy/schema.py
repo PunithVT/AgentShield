@@ -19,13 +19,28 @@ class PolicyError(Exception):
 
 
 class ArgumentRule(BaseModel):
+    """Either a pattern that the value must match, or `any: true` for no restriction.
+
+    A pattern makes the argument required. `any` has to be written out, so that a forgotten
+    pattern is an error.
+    """
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    pattern: str
+    pattern: str | None = None
+    any: Literal[True] | None = None
+
+    @model_validator(mode="after")
+    def _must_choose_one(self) -> Self:
+        if (self.pattern is None) == (self.any is None):
+            raise ValueError("an argument needs either a pattern or 'any: true'")
+        return self
 
     @field_validator("pattern")
     @classmethod
-    def _must_compile(cls, value: str) -> str:
+    def _must_compile(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         try:
             re.compile(value)
         except re.error as exc:
@@ -38,6 +53,7 @@ class ToolRule(BaseModel):
 
     action: Action
     labels: frozenset[Label] = frozenset()
+    # If any argument is named here, calls with other arguments are denied.
     arguments: dict[str, ArgumentRule] = Field(default_factory=dict)
     # Sensitive data this tool is meant to receive, such as a password for a login tool.
     accepts: frozenset[Category] = frozenset()

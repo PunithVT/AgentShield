@@ -59,7 +59,17 @@ class PolicyEngine:
         if call.name in self._blocked:
             return self._blocked[call.name]
 
+        if rule.arguments and not call.arguments.keys() <= rule.arguments.keys():
+            # Otherwise a limit on "to" could be avoided with "cc". The name is left out of
+            # the reason, because the agent chooses it. The log lists all names.
+            return Decision(
+                action=Action.DENY,
+                rule="argument_not_allowed",
+                reason="The call has an argument that the policy does not name for this tool.",
+            )
         for name, constraint in rule.arguments.items():
+            if constraint.pattern is None:
+                continue
             if not _matches(constraint.pattern, call.arguments.get(name)):
                 # The value is left out: it may be sensitive.
                 return Decision(

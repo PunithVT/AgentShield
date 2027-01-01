@@ -28,6 +28,7 @@ tools:
     labels: [external]
     arguments:
       channel: {pattern: "support|sales"}
+      text: {any: true}
   # Deliberate mistake: this tool shares notes by public link but has no label.
   save_note:
     action: allow

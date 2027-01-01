@@ -169,6 +169,11 @@ class Store:
             raise NotFoundError
         return found
 
+    def expire_old(self) -> None:
+        """Erase the arguments of overdue approvals, even if nobody asks for approvals."""
+        with Session(self._engine) as db, db.begin():
+            self._expire_old(db)
+
     def _expire_old(self, db: Session) -> datetime:
         """Expire overdue approvals and return the time that was used."""
         now = self._clock()
