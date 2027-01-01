@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from bufferstop.detectors import Category
 from bufferstop.detectors.scan import PERSONAL_KINDS
 from bufferstop.models import Action, Label
+from bufferstop.policy.destinations import check_entry
 
 
 class PolicyError(Exception):
@@ -23,18 +24,34 @@ class ArgumentRule(BaseModel):
 
     A pattern makes the argument required. `any` has to be written out, so that a forgotten
     pattern is an error.
+
+    `trusted` and `content` do not restrict the argument. They tell the data-flow rule where
+    the data goes.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     pattern: str | None = None
     any: Literal[True] | None = None
+    # Destinations that may receive private data even after untrusted content was seen.
+    trusted: tuple[str, ...] | None = Field(default=None, min_length=1)
+    # This argument cannot change where the data goes.
+    content: Literal[True] | None = None
 
     @model_validator(mode="after")
     def _must_choose_one(self) -> Self:
         if (self.pattern is None) == (self.any is None):
             raise ValueError("an argument needs either a pattern or 'any: true'")
+        if self.trusted is not None and self.content is not None:
+            raise ValueError("an argument is either a destination or content, not both")
         return self
+
+    @field_validator("trusted")
+    @classmethod
+    def _must_be_clear(cls, value: tuple[str, ...] | None) -> tuple[str, ...] | None:
+        for entry in value or ():
+            check_entry(entry)
+        return value
 
     @field_validator("pattern")
     @classmethod
@@ -57,6 +74,26 @@ class ToolRule(BaseModel):
     arguments: dict[str, ArgumentRule] = Field(default_factory=dict)
     # Sensitive data this tool is meant to receive, such as a password for a login tool.
     accepts: frozenset[Category] = frozenset()
+
+    @property
+    def has_trusted_destinations(self) -> bool:
+        return any(argument.trusted is not None for argument in self.arguments.values())
+
+    @model_validator(mode="after")
+    def _destinations_must_be_complete(self) -> Self:
+        """A forgotten "cc" would otherwise let data out, so every argument must be explained."""
+        if self.has_trusted_destinations:
+            if Label.EXTERNAL not in self.labels:
+                raise ValueError("'trusted' only has an effect on a tool with the label external")
+            for name, argument in self.arguments.items():
+                if argument.trusted is None and argument.content is None:
+                    raise ValueError(
+                        f"argument '{name}' needs 'trusted' too, or 'content: true' if it cannot "
+                        "change where the data goes"
+                    )
+        elif any(argument.content is not None for argument in self.arguments.values()):
+            raise ValueError("'content' needs another argument with 'trusted'")
+        return self
 
 
 class DataFlowRule(BaseModel):

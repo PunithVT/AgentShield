@@ -7,9 +7,11 @@ from weakref import WeakSet
 
 from bufferstop.detectors import Category, find_in_value
 from bufferstop.detectors.entropy import has_random_text
+from bufferstop.detectors.links import has_link
 from bufferstop.detectors.scan import SECRET_KINDS
 from bufferstop.models import Action, Decision, Label, ToolCall
 from bufferstop.policy.chains import ChainProgress
+from bufferstop.policy.destinations import is_left_out, is_trusted
 from bufferstop.policy.schema import InjectionRule, Policy, ResultAction, ToolRule
 
 
@@ -92,15 +94,18 @@ class PolicyEngine:
             if finding.action is Action.DENY:
                 return finding
 
-        if self._completes_exfiltration_path(rule.labels):
-            reason = (
+        restricted = self._completes_exfiltration_path(rule.labels)
+        if restricted and (problem := _destination_problem(rule, call)) is not None:
+            reasons = [
                 "This session has handled untrusted content and private data, "
-                "so sending data externally is restricted."
-            )
+                "so sending data externally is restricted.",
+                problem,
+                *(finding.reason for finding in findings),
+            ]
             return Decision(
                 action=self._policy.data_flow.action,
                 rule="data_flow",
-                reason=" ".join([reason, *(finding.reason for finding in findings)]),
+                reason=" ".join(reason for reason in reasons if reason),
             )
 
         if findings:
@@ -113,6 +118,12 @@ class PolicyEngine:
                 action=Action.REQUIRE_APPROVAL,
                 rule="tool_requires_approval",
                 reason="Tool requires human approval.",
+            )
+        if restricted:
+            return Decision(
+                action=Action.ALLOW,
+                rule="trusted_destination",
+                reason="The data only goes to destinations that the policy trusts.",
             )
         return Decision(action=Action.ALLOW, rule="tool_allowed", reason="Allowed by the policy.")
 
@@ -299,6 +310,28 @@ class RunningCall:
 
     tool: str
     watched: list[ChainProgress]
+
+
+def _destination_problem(rule: ToolRule, call: ToolCall) -> str | None:
+    """Return None if the data can only go to trusted destinations, or else what to tell.
+
+    The policy names every argument of such a tool, so no other one can hold a destination.
+    """
+    if not rule.has_trusted_destinations:
+        return ""
+    found = False
+    for name, constraint in rule.arguments.items():
+        value = call.arguments.get(name)
+        if is_left_out(value):
+            continue
+        if constraint.trusted is None:
+            if has_link(value):
+                return f"Argument '{name}' seems to contain a link, which can carry data elsewhere."
+        elif is_trusted(value, constraint.trusted):
+            found = True
+        else:
+            return f"Argument '{name}' has a destination that the policy does not trust."
+    return None if found else "The call does not name a destination."
 
 
 def _matches(pattern: str, value: Any) -> bool:

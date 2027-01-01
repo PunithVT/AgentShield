@@ -8,6 +8,10 @@
 # arguments: limits on the arguments. Once one is named, calls with unnamed ones are denied
 #            pattern: "..." = regular expression that must match the whole value
 #            any: true      = allowed with any value, or left out
+#            trusted: [...]   = also add this to a destination, to let private data go there after
+#                               untrusted content: "*@company.com", "https://wiki.company.com/"
+#            content: true    = also add this to the tool's other arguments, which cannot change
+#                               where the data goes
 # accepts:   secrets | personal_data, for a tool that is meant to receive them
 version: 1
 
