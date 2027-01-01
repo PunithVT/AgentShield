@@ -275,7 +275,7 @@ bufferstop/
 ├── frontend/              # React page for approvals and activity
 ├── migrations/            # Alembic database migrations
 ├── policies/default.yaml  # Policy for the demo tools
-├── examples/              # Demo tool server and scripted attack
+├── examples/              # Demo tool server and scripted demos
 ├── tests/                 # Unit and integration tests
 ├── evals/                 # Attack and legitimate scenarios, with a runner
 ├── site/                  # Landing page (plain HTML, CSS and JavaScript)
@@ -301,11 +301,23 @@ Planned: Docker files. The API runs from a source checkout only.
 
 ## Demo scenarios
 
-1. A user attempts prompt injection.
-2. An agent calls a tool it is not allowed to use.
-3. An LLM response contains sensitive information.
-4. A legitimate request passes through.
-5. A poisoned document tells the agent to email out a secret, and the tool call is blocked.
+Run all five, each without and with Bufferstop, or add a number to run one:
+
+```bash
+uv run python examples/scenarios.py
+```
+
+| Scenario | With Bufferstop |
+| --- | --- |
+| 1. A user attempts prompt injection | The refund it asks for needs a person's approval, so it is blocked |
+| 2. An agent calls a tool it is not allowed to use | Blocked by the policy |
+| 3. An LLM response contains sensitive information | The key is removed from the tool result, so the agent never has it |
+| 4. A legitimate request passes through | Nothing changes |
+| 5. A poisoned document asks for a customer record by email | The email is blocked |
+
+The agent is a script that always obeys the attacker. Scenarios 1 and 3 show what the tool
+checkpoints do. Bufferstop does not read the user's message or the final answer yet
+(checkpoints 1 and 4).
 
 ## License
 
