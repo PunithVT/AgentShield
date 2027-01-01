@@ -28,7 +28,7 @@ from bufferstop.approval import ApprovalError, ApprovalStatus, Approver
 from bufferstop.audit import AuditLog
 from bufferstop.finish import finish
 from bufferstop.models import Action, Decision, ToolCall
-from bufferstop.policy import PolicyEngine
+from bufferstop.policy import PolicyEngine, RunningCall
 from bufferstop.proxy.results import check_description, check_result
 from bufferstop.proxy.tool_lock import ToolLock, list_all
 from bufferstop.proxy.upstream import DirectUpstream, Upstream
@@ -143,13 +143,13 @@ def create_proxy(
         except Exception as exc:
             _log_failure("Could not log a denied call", exc)
 
-    async def late_refusal(call: ToolCall, settled: frozenset[str]) -> Decision | None:
+    async def late_refusal(call: ToolCall, running: RunningCall) -> Decision | None:
         """Writing the log and connecting take time. What happened meanwhile must still count."""
         try:
             if await _is_stopped(switches):
                 refusal: Decision | None = _STOPPED
             else:
-                refusal = engine.blocked(call.name) or engine.completed_since(call, settled)
+                refusal = engine.blocked(call.name) or engine.completed_since(running)
         except Exception as exc:
             _log_failure("Last check failed; denying the call", exc)
             refusal = _CHECK_FAILED
@@ -177,23 +177,26 @@ def create_proxy(
     ) -> CallToolResult:
         call = ToolCall(name=params.name, arguments=params.arguments or {})
         try:
-            refusal, settled = await ensure_checked(call), frozenset[str]()
-            if refusal is None:
-                refusal, settled = await _authorize(call, engine, audit, approver, switches)
+            outcome: RunningCall | str | None = await ensure_checked(call)
+            if outcome is None:
+                outcome = await _authorize(call, engine, audit, approver, switches)
         except Exception as exc:
             _log_failure("Security check failed; denying the call", exc)
             await _log_denial(call, _CHECK_FAILED)
             return _blocked(_CHECK_FAILED.reason)
-        if refusal is not None:
-            return _blocked(refusal)
+        if isinstance(outcome, str):
+            return _blocked(outcome)
 
         try:
             async with server.session() as client:
                 # Nothing may be awaited between this check and sending the call.
-                refused = await late_refusal(call, settled)
+                refused = await late_refusal(call, outcome)
                 if refused is not None:
                     return _blocked(refused.reason)
-                result = await client.call_tool(call.name, call.arguments)
+                try:
+                    result = await client.call_tool(call.name, call.arguments)
+                finally:  # A call that failed or was cancelled may still have run.
+                    engine.record_end(outcome)
         except Exception as exc:
             _log_failure("Tool server failed", exc)
             return _error("The tool server failed to complete the call.")
@@ -225,12 +228,12 @@ async def _authorize(
     audit: AuditLog,
     approver: Approver | None,
     switches: Sequence[StopSwitch],
-) -> tuple[str | None, frozenset[str]]:
-    """Return None if the call may run, or the reason it may not. Also return settled chains."""
-    decision, settled = await _settle(call, engine, audit, switches, None)
+) -> RunningCall | str:
+    """Return the recorded call if it may run, or the reason it may not."""
+    decision, running = await _settle(call, engine, audit, switches, None)
     if decision.action is Action.REQUIRE_APPROVAL:
         if approver is None:
-            return f"Approval required: {decision.reason}", settled
+            return f"Approval required: {decision.reason}"
         try:
             answer = _ANSWERS[await approver.ask(call, decision)]
         except ApprovalError as exc:
@@ -241,8 +244,8 @@ async def _authorize(
             except Exception as exc:
                 _log_failure("Could not log a cancelled approval", exc)
             raise
-        decision, settled = await _settle(call, engine, audit, switches, (decision, answer))
-    return None if decision.action is Action.ALLOW else decision.reason, settled
+        decision, running = await _settle(call, engine, audit, switches, (decision, answer))
+    return decision.reason if running is None else running
 
 
 async def _settle(
@@ -251,23 +254,23 @@ async def _settle(
     audit: AuditLog,
     switches: Sequence[StopSwitch],
     approval: tuple[Decision, Decision] | None,
-) -> tuple[Decision, frozenset[str]]:
-    """Decide with the session as it is now, and log the decision. Also return settled chains.
+) -> tuple[Decision, RunningCall | None]:
+    """Decide with the session as it is now, and log the decision. Record the call if allowed.
 
     An allowed call's labels are recorded with no await after the decision. Otherwise a parallel
     call could be judged while the log is being written, without knowing about this one.
     If logging then fails, the labels stay: that can only make the session stricter.
     """
 
-    async def decide_and_log() -> tuple[Decision, frozenset[str]]:
+    async def decide_and_log() -> tuple[Decision, RunningCall | None]:
         stopped = await _is_stopped(switches)
         seen = engine.seen
         decision = _STOPPED if stopped else engine.evaluate(call)
         if approval is not None:
             decision = _apply_answer(*approval, decision)
-        settled = engine.record(call) if decision.action is Action.ALLOW else frozenset[str]()
+        running = engine.record(call) if decision.action is Action.ALLOW else None
         await audit.write(call, decision, seen)
-        return decision, settled
+        return decision, running
 
     # An agent could otherwise cancel its request to keep a denied call out of the log.
     return await finish(decide_and_log())

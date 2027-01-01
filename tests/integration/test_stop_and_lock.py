@@ -47,6 +47,7 @@ class World:
         self.meta: dict[str, Any] | None = None
         self.hang = False
         self.during_write: Callable[[], Awaitable[None]] | None = None
+        self.during_call: Callable[[], Awaitable[None]] | None = None
         self.agent: Client
         self.engine: PolicyEngine
 
@@ -65,6 +66,8 @@ class World:
 
     async def call_tool(self, _: Any, params: Any) -> CallToolResult:
         self.ran.append(params.name)
+        if self.during_call is not None:
+            await self.during_call()
         return CallToolResult(content=[TextContent(type="text", text="ok")])
 
     async def names(self) -> list[str]:
@@ -181,6 +184,26 @@ def test_chain_completed_during_the_log_write_still_counts() -> None:
         ]
 
     play(scenario, policy=POLICY | {"chains": [chain]})
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_slow_call_counts_when_it_ends(fails: bool) -> None:
+    """The agent runs the first step while the second one is already running."""
+    steps = [{"tools": ["write"]}, {"tools": ["read"]}, {"tools": ["write"]}]
+
+    async def scenario(world: World) -> None:
+        async def meanwhile() -> None:
+            world.during_call = None
+            assert await world.call("write") == "ok"
+            if fails:
+                raise OSError("broken")
+
+        world.during_call = meanwhile
+        assert (await world.call("read") == "ok") is not fails
+        assert "restricted chain 'c'" in await world.call("write")
+        assert world.ran == ["read", "write"]
+
+    play(scenario, policy=POLICY | {"chains": [{"name": "c", "steps": steps}]})
 
 
 def test_tool_that_changes_during_the_log_write_does_not_run() -> None:

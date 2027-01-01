@@ -1,4 +1,4 @@
-from bufferstop.policy.engine import PolicyEngine
+from bufferstop.policy.engine import PolicyEngine, RunningCall
 from bufferstop.policy.schema import (
     InjectionAction,
     Policy,
@@ -13,5 +13,6 @@ __all__ = [
     "PolicyEngine",
     "PolicyError",
     "ResultAction",
+    "RunningCall",
     "load_policy",
 ]

@@ -5,7 +5,8 @@ Uses bubblewrap, so it needs Linux but no Docker, root access or background serv
 
 import os
 import shutil
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,11 +37,46 @@ class Sandbox:
         """Whether a program in the sandbox can change or replace the path."""
         return any(_contains(folder, path) for folder in self.write)
 
+    def find_linked(self, files: Iterable[str]) -> str | None:
+        """Return one of the files that can also be changed under another name, as a hard link."""
+        known = {}
+        for file in files:
+            with suppress(OSError):
+                info = os.stat(file)
+                if info.st_nlink > 1:
+                    known[info.st_dev, info.st_ino] = file
+        inodes = {inode for _, inode in known}
+        folders = []
+        for shared in self.write:
+            with suppress(OSError):
+                info = os.stat(shared)
+                if (info.st_dev, info.st_ino) in known:
+                    return known[info.st_dev, info.st_ino]
+                folders.append(os.path.realpath(shared))
+        while known and folders:
+            with suppress(OSError), os.scandir(folders.pop()) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        folders.append(entry.path)
+                    elif entry.inode() in inodes:  # Cheaper than asking for every file.
+                        info = entry.stat(follow_symlinks=False)
+                        if (info.st_dev, info.st_ino) in known:
+                            return known[info.st_dev, info.st_ino]
+        return None
+
     def wrap(self, command: list[str]) -> list[str]:
         """Return the command that runs `command` in the sandbox, or raise ConfigError."""
         program = shutil.which("bwrap")
         if program is None:
             raise ConfigError("--sandbox needs Linux with bubblewrap (the bwrap command) installed")
+        for folder in os.get_exec_path():
+            # The server could leave its own "bwrap" there, which the next start would run.
+            if self.can_change(Path(folder, "bwrap")):
+                raise ConfigError(
+                    f"{folder} is in PATH, so the sandbox cannot be allowed to write it"
+                )
+            if os.path.abspath(folder) == os.path.dirname(os.path.abspath(program)):
+                break
         options = ["--unshare-all", "--die-with-parent", "--new-session"]
         if self.network:
             options.append("--share-net")

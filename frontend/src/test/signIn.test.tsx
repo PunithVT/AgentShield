@@ -51,5 +51,8 @@ test("a 401 while polling signs out and says why", async () => {
   await waitFor(() => screen.getByLabelText("Operator token"), { timeout: 4_000 });
   expect(screen.getByRole("alert")).toHaveTextContent("no longer accepts your token");
   expect(sessionStorage).toHaveLength(0);
-  expect(document.title).toBe("Sign in - Bufferstop");
+  // The title is set just after the page is drawn.
+  await waitFor(() => {
+    expect(document.title).toBe("Sign in - Bufferstop");
+  });
 });

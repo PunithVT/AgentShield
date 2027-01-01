@@ -89,7 +89,8 @@ uv run bufferstop --policy policy.yaml --sandbox --allow-read ~/notes --allow-wr
 - `--allow-network` turns the network on, including services on this machine.
 - `--allow-write` must not include the policy, the tool lock, the stop file, the audit log
   or the Python that runs Bufferstop. A folder inside a writable one cannot be shared separately,
-  and neither can a path that leads through a link in a writable one. The server can leave links in a
+  and neither can a path that leads through a link in a writable one. Never make the `uv` cache
+  writable: installed packages can be hard links to it. The server can leave links in a
   writable folder, so do not share paths inside it in a later run either.
 - If the sandbox cannot start, the server does not start either.
 - It protects against the tool server, not the agent. It shares the Linux kernel, so it is weaker

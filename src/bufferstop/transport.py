@@ -122,6 +122,28 @@ def check_sandbox(args: argparse.Namespace, audit_log: Path | None) -> None:
                 raise ConfigError(
                     f"--allow-write must not be inside {path}, which the gateway runs"
                 )
+    modules = [file for module in [*sys.modules.values()] if (file := _file_of(module))]
+    for name in (*sys.path, *modules):
+        if sandbox.can_change(Path(name)):
+            raise ConfigError(f"--allow-write must not include {name or '.'}, used by the gateway")
+    # uv installs packages as hard links to its cache, so a file can have a second name.
+    files = [
+        os.path.join(top, name)
+        for path in code
+        for top, _, names in os.walk(path)
+        for name in names
+    ]
+    files += [*modules, *(str(path) for path in own if path is not None)]
+    if linked := sandbox.find_linked(files):
+        raise ConfigError(
+            f"--allow-write includes a hard link to {linked}, which the gateway uses. "
+            "The uv cache must not be writable."
+        )
+
+
+def _file_of(module: object) -> str | None:
+    file = getattr(module, "__file__", None)
+    return file if isinstance(file, str) else None
 
 
 @contextmanager

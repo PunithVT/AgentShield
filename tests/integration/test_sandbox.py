@@ -238,6 +238,71 @@ def test_link_that_the_server_can_change_is_found(
         Sandbox(write=(project,)).can_change(current)
 
 
+def check(folder: Path, policy: Path = Path("/nowhere/policy.yaml")) -> None:
+    check_sandbox(
+        argparse.Namespace(
+            sandbox=True,
+            allow_read=[],
+            allow_write=[folder],
+            allow_network=False,
+            command=["cmd"],
+            policy=policy,
+            tools_lock=None,
+            stop_file=None,
+        ),
+        None,
+    )
+
+
+def test_server_must_not_be_able_to_replace_bwrap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, real, last = (tmp_path / name for name in ("first", "real", "last"))
+    for folder in (first, real, last):
+        folder.mkdir()
+    (real / "bwrap").touch(mode=0o755)
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, (first, real, last))))
+    for folder in (first, real):
+        with pytest.raises(ConfigError, match="in PATH"):
+            Sandbox(write=(folder,)).wrap(["server"])
+    Sandbox(write=(last,)).wrap(["server"])
+
+
+def test_server_must_not_be_able_to_change_imported_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/bwrap")
+    check(tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    with pytest.raises(ConfigError, match="used by the gateway"):
+        check(tmp_path)
+    monkeypatch.setattr(sys, "path", ["", *sys.path[1:]])
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ConfigError, match="used by the gateway"):
+        check(tmp_path)
+
+
+def test_hard_link_to_a_file_of_the_gateway_is_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As in the uv cache: the same file under a second name."""
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/bwrap")
+    library, cache = tmp_path / "python3", tmp_path / "cache"
+    (cache / "deep").mkdir(parents=True)
+    library.mkdir()
+    monkeypatch.setattr(os, "__file__", str(library / "os.py"))
+    for name, original in (("module.py", library / "m.py"), ("p.yaml", tmp_path / "policy.yaml")):
+        original.write_text("text")
+        (cache / "deep" / "copy").write_text("text")
+        check(cache, tmp_path / "policy.yaml")
+        link = cache / "deep" / name
+        link.hardlink_to(original)
+        for shared in (cache, link):
+            with pytest.raises(ConfigError, match="hard link"):
+                check(shared, tmp_path / "policy.yaml")
+        link.unlink()
+
+
 def test_server_must_not_be_able_to_change_python(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -245,13 +310,6 @@ def test_server_must_not_be_able_to_change_python(
     python, library = tmp_path / "share" / "python", tmp_path / "lib" / "python3"
     for folder in (python, library / "json", tmp_path / "data"):
         folder.mkdir(parents=True)
-
-    def check(folder: Path) -> None:
-        args = argparse.Namespace(
-            sandbox=True, allow_read=[], allow_write=[folder], allow_network=False, command=["cmd"]
-        )
-        args.policy, args.tools_lock, args.stop_file = tmp_path / "policy.yaml", None, None
-        check_sandbox(args, None)
 
     with pytest.raises(ConfigError, match="inside"):
         check(Path(json.__file__).parent)

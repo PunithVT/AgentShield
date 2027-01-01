@@ -186,19 +186,57 @@ def test_label_that_nothing_can_give_is_refused() -> None:
 def test_chain_completed_while_a_call_was_waiting() -> None:
     change, users = ToolCall(name="change"), ToolCall(name="users")
     engine = PolicyEngine(make_policy({"name": "c", "steps": STEPS[1:]}))
-    settled = engine.record(change)
-    assert engine.completed_since(change, settled) is None
+    running = engine.record(change)
+    assert engine.completed_since(running) is None
     engine.record(users)
-    late = engine.completed_since(change, settled)
+    late = engine.completed_since(running)
     assert late is not None and (late.action, late.rule) == (Action.DENY, "chain:c")
     # Known when it was decided, so a person approved it.
-    assert engine.completed_since(change, engine.record(change)) is None
+    assert engine.completed_since(engine.record(change)) is None
 
 
 def test_parallel_calls_that_are_earlier_steps_all_run() -> None:
     users = ToolCall(name="users")
     bulk = {"name": "bulk", "steps": [{"tools": ["users"], "times": 3}, {"tools": ["users"]}]}
     engine = PolicyEngine(make_policy(bulk))
-    settled = [engine.record(users) for _ in range(3)]
-    assert [engine.completed_since(users, each) for each in settled] == [None] * 3
+    running = [engine.record(users) for _ in range(3)]
+    assert [engine.completed_since(each) for each in running] == [None] * 3
+    for each in running:
+        engine.record_end(each)
     assert engine.evaluate(users).rule == "chain:bulk"
+
+
+def test_waiting_call_that_was_an_early_step_can_still_become_the_last() -> None:
+    steps = [{"tools": ["web", "change"]}, {"tools": ["users"]}, {"tools": ["change"]}]
+    engine = PolicyEngine(make_policy({"name": "c", "steps": steps}))
+    change = engine.record(ToolCall(name="change"))
+    engine.record(ToolCall(name="users"))
+    assert engine.completed_since(change) is None  # Only change itself was the first step.
+    engine.record(ToolCall(name="web"))
+    assert engine.completed_since(change) is None  # Not in this order.
+    engine.record(ToolCall(name="users"))
+    assert engine.completed_since(change) is not None
+
+
+@pytest.mark.parametrize("middle", [{"label": "untrusted"}, {"tools": ["web"]}])
+def test_call_that_ends_after_an_earlier_step_counts(middle: dict[str, Any]) -> None:
+    steps = [{"tools": ["users"]}, middle, {"tools": ["change"]}]
+    engine = PolicyEngine(make_policy({"name": "c", "steps": steps}))
+    web = engine.record(ToolCall(name="web"))
+    assert run(engine, "users", "change") == ["tool_allowed"] * 2
+    engine.record_end(web)
+    assert run(engine, "change") == ["chain:c"]
+
+
+def test_call_that_starts_and_ends_counts_once() -> None:
+    steps = [{"tools": ["users"], "times": 3}, {"tools": ["change"]}]
+    engine = PolicyEngine(make_policy({"name": "c", "steps": steps}))
+    first, second = (engine.record(ToolCall(name="users")) for _ in range(2))
+    waiting = engine.record(ToolCall(name="change"))  # Its view of the chain must agree.
+    for call in (first, second):
+        engine.record_end(call)
+    assert run(engine, "change") == ["tool_allowed"]
+    assert engine.completed_since(waiting) is None
+    run(engine, "users")
+    assert run(engine, "change") == ["chain:c"]
+    assert engine.completed_since(waiting) is not None
