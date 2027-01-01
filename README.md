@@ -305,6 +305,35 @@ Then start the gateway with `--tools-lock tools.lock.json`. New or changed tools
 you update the file. Keep it in version control, so each change shows up as a diff. The lock covers
 what the agent is told about a tool, not the server's code.
 
+## Check the log for changes
+
+Someone who breaks in may try to remove the traces. Every entry in the audit log therefore contains
+a hash of itself and of the entry before it. To check whether entries were changed, moved or removed:
+
+```bash
+uv run bufferstop --verify-log bufferstop-audit.jsonl
+uv run --env-file .env bufferstop-api --verify-log   # with the web page
+```
+
+```text
+No changes found. Entries checked: 214.
+To notice later if the newest entries are removed, keep this checkpoint elsewhere:
+  214:9f2c51…
+```
+
+- **Set a key.** Put 32 or more random characters in `BUFFERSTOP_AUDIT_KEY` when you start the
+  gateway, or the API if you use it, and when you check. Without a key, someone who can write to the
+  log can also work out new hashes. Keep the key where the agent cannot read it.
+- **Keep checkpoints** on another machine, and pass one later with `--checkpoint NUMBER:HASH`. A log
+  without its newest entries still looks correct, so only this shows that they were removed.
+- A gateway also blocks all calls if its log file is deleted, replaced or shortened while it runs.
+  Renaming it is fine. The gateway keeps writing to the renamed file until it restarts.
+- A new key needs a new file or database. So does a log file from before this check existed.
+- On Windows, give each gateway its own file. Elsewhere, several can share one.
+
+This shows that a log was changed, but does not prevent it. It does not help against someone who has
+the key or controls the gateway, because they can write false entries.
+
 ## The data-flow rule
 
 Each tool is labelled `untrusted`, `private` or `external`. Once a session has touched
@@ -481,7 +510,7 @@ bufferstop/
 │   ├── policy/            # YAML format, drafts, decision engine and tool call chains
 │   ├── proxy/             # MCP proxy and tool lock
 │   ├── detectors/         # Secrets, personal data and prompt injection
-│   ├── audit/             # Audit log, to a file or the API
+│   ├── audit/             # Audit log, to a file or the API, and the check for changes
 │   ├── approval.py        # Waits for a person's decision
 │   ├── stop.py            # Kill switch
 │   ├── watch.py           # Watch-only mode and its report
@@ -514,6 +543,7 @@ Planned: Docker files.
 - **5b. WebSocket: left out.** It is not a standard MCP transport, and version 2 of the MCP Python SDK removed it
 - [x] **5c. Several tool servers** behind one gateway, sharing one session
 - [x] **5d. Easier start:** a drafted policy and a watch-only mode
+- [x] **5e. Tamper-evident log:** linked entries and a command that checks them
 - [x] **6a. Process sandbox** for tool servers on Linux
 - [x] **6b. Single file to install**
 - [x] **7. Demos:** the five scenarios below, with a [video](docs/demo.mp4)

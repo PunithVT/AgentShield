@@ -71,6 +71,20 @@ class EventRow(Base):
     rule: Mapped[str] = mapped_column(String(100))
     reason: Mapped[str] = mapped_column(Text)
     session_labels: Mapped[list[str]] = mapped_column(JSON)
+    # Link each event to the one before it. Null in events from before this was added.
+    seq: Mapped[int | None] = mapped_column(BigInteger)
+    prev: Mapped[str | None] = mapped_column(String(64))
+    hash: Mapped[str | None] = mapped_column(String(64))
+
+
+class NewestEventRow(Base):
+    """One row with the number and hash of the newest event. Writers lock it to take turns."""
+
+    __tablename__ = "newest_event"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    seq: Mapped[int] = mapped_column(BigInteger)
+    hash: Mapped[str] = mapped_column(String(64))
 
 
 class ApprovalRow(Base):
