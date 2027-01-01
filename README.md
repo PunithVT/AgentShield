@@ -72,28 +72,38 @@ The gateway token cannot approve anything. Never give the operator token, the `.
 the database to an agent. An agent that runs as your user and can read your files could take them.
 Arguments are erased once a request is decided, expires or is withdrawn.
 
-## Build a single file
+## Install a single file
 
-One program can hold both commands, the web page and Python itself. The computer that runs it needs
-neither Python nor Node. There is no download yet, so build it from a source checkout:
+One program holds both commands, the web page and Python itself. The computer that runs it needs
+neither Python nor Node. Download it from the
+[releases page](https://github.com/PunithVT/bufferstop/releases), or in a terminal:
+
+```bash
+name=bufferstop-linux-x86_64   # or bufferstop-linux-arm64, or bufferstop-macos-arm64
+curl -fLO "https://github.com/PunithVT/bufferstop/releases/download/v0.1.0/$name"
+curl -fL https://github.com/PunithVT/bufferstop/releases/download/v0.1.0/SHA256SUMS | grep "$name\$" | shasum -a 256 -c
+chmod +x "$name" && mv "$name" bufferstop
+```
+
+Use `bufferstop` as above, and `bufferstop api` in place of `bufferstop-api`:
+
+```bash
+./bufferstop --policy policy.yaml -- your-server-command
+./bufferstop api --migrate   # with the two tokens in its environment
+```
+
+- Linux needs glibc 2.34 or later, as in Ubuntu 22.04, Debian 12 and RHEL 9. On a Mac it needs an
+  Apple processor. The program is not signed, so macOS blocks it if a browser downloaded it; `curl`
+  avoids that.
+- Each start unpacks about 80 MB into the temporary folder and removes it at the end. If that folder
+  does not allow programs to run, set `TMPDIR` to one that does.
+
+To build it yourself, from a source checkout:
 
 ```bash
 (cd frontend && npm ci && npm run build)
 uv run --isolated --managed-python --group binary pyinstaller binary/bufferstop.spec
 ```
-
-Copy `dist/bufferstop` to where you want it. Use `bufferstop` as above, and `bufferstop api` in place
-of `bufferstop-api`:
-
-```bash
-bufferstop --policy policy.yaml -- your-server-command
-bufferstop api --migrate   # with the two tokens in its environment
-```
-
-- It runs on the kind of system that built it: Linux or macOS, with the same type of processor.
-  Linux needs glibc 2.34 or later, as in Ubuntu 22.04, Debian 12 and RHEL 9.
-- Each start unpacks about 80 MB into the temporary folder and removes it at the end. If that folder
-  does not allow programs to run, set `TMPDIR` to one that does.
 
 ## Put the tool server in a sandbox
 
@@ -318,7 +328,7 @@ Planned: Docker files.
 - [x] **5a. Streamable HTTP:** for tool servers and agents
 - [ ] **5b. WebSocket**
 - [x] **6a. Process sandbox** for tool servers on Linux
-- [ ] **6b. Single file to install:** you can build it today; a download is still to come
+- [x] **6b. Single file to install**
 - [ ] **7. Demos:** the five scenarios below, with a video
 
 ## Demo scenarios
