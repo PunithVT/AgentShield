@@ -31,6 +31,7 @@ from bufferstop.api.schemas import (
 )
 from bufferstop.approval import ApprovalStatus
 from bufferstop.audit.chain import AUDIT_KEY, Checker, Link, LogChangedError, check_seal, seal
+from bufferstop.audit.export import Emit
 from bufferstop.models import Action
 from bufferstop.text import clean
 
@@ -80,6 +81,7 @@ class Store:
         drill_delay: tuple[float, float] = DRILL_DELAY,
         random: Random | None = None,
         audit_key: bytes | None = None,
+        export: Emit | None = None,
     ) -> None:
         self.engine = engine
         self._clock = clock
@@ -87,6 +89,7 @@ class Store:
         self._drill_delay = drill_delay
         self._random = random or SystemRandom()
         self._audit_key = audit_key
+        self._export = export
 
     def add_event(self, event: NewEvent) -> Event:
         with Session(self.engine) as db, db.begin():
@@ -105,7 +108,10 @@ class Store:
                 update(NewestEventRow).where(NewestEventRow.id == 1).values(hash=sealed["hash"])
             )
             db.flush()
-            return Event.model_validate(row)
+            added = Event.model_validate(row)
+        if self._export is not None:
+            self._export(sealed)
+        return added
 
     def check_newest_event(self) -> None:
         """Notice a wrong key before new events are linked to the old ones."""

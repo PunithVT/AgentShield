@@ -20,6 +20,7 @@ from bufferstop.api_client import ApiClient
 from bufferstop.approval import MAX_TIMEOUT, MIN_TIMEOUT, ApiApprover, Approver
 from bufferstop.audit import ApiAuditLog, AuditLog, JsonlAuditLog
 from bufferstop.audit.chain import LogChangedError, own_key, parse_checkpoint
+from bufferstop.audit.export import Exporter, read_headers
 from bufferstop.audit.file import verify_file
 from bufferstop.policy import Policy, PolicyEngine, PolicyError, load_policy
 from bufferstop.policy.draft import draft_policy
@@ -84,6 +85,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--audit-log",
         type=Path,
         help=f"audit file, without --api-url (default {DEFAULT_AUDIT_LOG})",
+    )
+    parser.add_argument(
+        "--otlp-endpoint",
+        metavar="URL",
+        help="also send log entries to this OpenTelemetry endpoint, such as http://127.0.0.1:4318",
     )
     parser.add_argument(
         "--api-url",
@@ -189,6 +195,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         parser.error("write the tool lock after you have reviewed the policy")
     if args.api_url is not None and args.audit_log is not None:
         parser.error("use --audit-log or --api-url, not both")
+    if args.api_url is not None and args.otlp_endpoint is not None:
+        parser.error("with --api-url, give --otlp-endpoint to bufferstop-api instead")
     if sum((args.url is not None, bool(args.command), args.servers is not None)) != 1:
         parser.error("give one of: a tool server command, --url or --servers")
     if args.servers is not None and (args.env or args.url_token_env or args.sandbox):
@@ -315,11 +323,14 @@ async def _serve_with_file(
     servers: Servers,
     lock: ToolLock | None,
     audit: JsonlAuditLog,
+    exporter: Exporter | None,
 ) -> None:
     try:
         await _serve(args, policy, servers, lock, audit)
     finally:
         audit.close()
+        if exporter is not None:
+            exporter.close()
 
 
 async def _serve_with_api(
@@ -377,15 +388,17 @@ def main(argv: list[str] | None = None) -> int:
             client = ApiClient(args.api_url, read_token(os.environ, GATEWAY_TOKEN))
             run = _serve_with_api(args, policy, servers, lock, client, session)
         else:
-            run = _serve_with_file(
-                args,
-                policy,
-                servers,
-                lock,
-                JsonlAuditLog(
-                    args.audit_log or DEFAULT_AUDIT_LOG, session, watch=args.watch, key=own_key()
-                ),
+            exporter = None
+            if args.otlp_endpoint is not None:
+                exporter = Exporter(args.otlp_endpoint, read_headers(os.environ))
+            audit = JsonlAuditLog(
+                args.audit_log or DEFAULT_AUDIT_LOG,
+                session,
+                watch=args.watch,
+                key=own_key(),
+                export=None if exporter is None else exporter.add,
             )
+            run = _serve_with_file(args, policy, servers, lock, audit, exporter)
     except LogChangedError as exc:
         print(f"bufferstop: the log was changed: {exc}", file=sys.stderr)
         return 1

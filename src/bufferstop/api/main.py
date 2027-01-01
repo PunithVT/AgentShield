@@ -11,6 +11,7 @@ from bufferstop.api.app import create_app
 from bufferstop.api.database import has_tables, migrate
 from bufferstop.api.settings import DATABASE_URL, Settings
 from bufferstop.audit.chain import LogChangedError, parse_checkpoint
+from bufferstop.audit.export import Exporter, read_headers
 from bufferstop.tokens import ConfigError
 
 
@@ -31,6 +32,11 @@ def main(argv: list[str] | None = None) -> int:
         "--migrate", action="store_true", help="create or update the database tables first"
     )
     parser.add_argument(
+        "--otlp-endpoint",
+        metavar="URL",
+        help="also send log entries to this OpenTelemetry endpoint, such as http://127.0.0.1:4318",
+    )
+    parser.add_argument(
         "--verify-log",
         action="store_true",
         help="check whether entries of the audit log were changed or removed, then exit",
@@ -47,7 +53,10 @@ def main(argv: list[str] | None = None) -> int:
         settings = Settings.from_env(os.environ)
         if args.migrate:
             migrate()
-        app = create_app(settings)
+        exporter = None
+        if args.otlp_endpoint is not None and not args.verify_log:
+            exporter = Exporter(args.otlp_endpoint, read_headers(os.environ))
+        app = create_app(settings, exporter=exporter)
         if not has_tables(app.state.engine):
             raise ConfigError(
                 "the database is empty or out of date; add --migrate to create or update its tables"

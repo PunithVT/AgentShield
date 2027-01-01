@@ -26,10 +26,11 @@ def with_gateway(
     audit: Path,
     scenario: Callable[[Client], Awaitable[None]],
     policy: Path = ROOT / "policies/default.yaml",
+    options: tuple[str, ...] = (),
 ) -> None:
     async def go() -> None:
         args = ["-m", "bufferstop.main", "--policy", str(policy)]
-        args += ["--audit-log", str(audit), "--"]
+        args += ["--audit-log", str(audit), *options, "--"]
         args += [sys.executable, str(ROOT / "examples/demo_tools/server.py")]
         async with Client(StdioServerParameters(command=sys.executable, args=args)) as agent:
             await scenario(agent)
