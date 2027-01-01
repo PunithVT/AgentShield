@@ -174,6 +174,8 @@ def _record(entry: dict[str, Any]) -> dict[str, Any]:
     nanoseconds = str(int(at.replace(microsecond=0).timestamp()) * 10**9 + at.microsecond * 1000)
     names = ("session", "action", "rule", "mode", "argument_names", "session_labels")
     attributes = {f"bufferstop.{name}": entry[name] for name in names if name in entry}
+    if "agent" in entry:
+        attributes["gen_ai.agent.name"] = entry["agent"]
     linked = {f"bufferstop.log.{name}": entry[name] for name in ("seq", "hash")}
     return {
         "timeUnixNano": nanoseconds,

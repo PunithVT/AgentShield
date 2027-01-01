@@ -23,23 +23,25 @@ const PAGE_SIZE = 50;
 interface Filter {
   action: Action | undefined;
   tool: string;
+  agent: string;
 }
 
 /** Memoized, because the approvals clock renders the page around it twice a second. */
 export const Activity = memo(function Activity({ api }: { api: Api }) {
-  const [filter, setFilter] = useState<Filter>({ action: undefined, tool: "" });
+  const [filter, setFilter] = useState<Filter>({ action: undefined, tool: "", agent: "" });
+  const [agent, setAgent] = useState("");
   const [tool, setTool] = useState("");
-  const filtered = filter.action !== undefined || filter.tool !== "";
+  const filtered = filter.action !== undefined || filter.tool !== "" || filter.agent !== "";
 
-  const applyTool = (event: SyntheticEvent): void => {
+  const applyNames = (event: SyntheticEvent): void => {
     event.preventDefault();
-    setFilter({ ...filter, tool: tool.trim() });
+    setFilter({ ...filter, tool: tool.trim(), agent: agent.trim() });
   };
 
   return (
     <section aria-labelledby="activity-heading">
       <h1 id="activity-heading">Activity</h1>
-      <form className="filters" onSubmit={applyTool}>
+      <form className="filters" onSubmit={applyNames}>
         <div>
           <label htmlFor="action-filter">Decision</label>
           <select
@@ -72,13 +74,28 @@ export const Activity = memo(function Activity({ api }: { api: Api }) {
             }}
           />
         </div>
-        <button type="submit">Filter by tool</button>
+        <div>
+          <label htmlFor="agent-filter">Exact agent name</label>
+          <input
+            id="agent-filter"
+            type="text"
+            autoCapitalize="none"
+            autoComplete="off"
+            spellCheck={false}
+            value={agent}
+            onChange={(event) => {
+              setAgent(event.target.value);
+            }}
+          />
+        </div>
+        <button type="submit">Filter by name</button>
         {filtered && (
           <button
             type="button"
             onClick={() => {
               setTool("");
-              setFilter({ action: undefined, tool: "" });
+              setAgent("");
+              setFilter({ action: undefined, tool: "", agent: "" });
             }}
           >
             Clear filters
@@ -91,6 +108,7 @@ export const Activity = memo(function Activity({ api }: { api: Api }) {
         api={api}
         action={filter.action}
         tool={filter.tool}
+        agent={filter.agent}
         filtered={filtered}
       />
     </section>
@@ -111,10 +129,11 @@ interface EventsProps {
   api: Api;
   action: Action | undefined;
   tool: string;
+  agent: string;
   filtered: boolean;
 }
 
-function Events({ api, action, tool, filtered }: EventsProps) {
+function Events({ api, action, tool, agent, filtered }: EventsProps) {
   const [log, dispatch] = useReducer(logReducer, EMPTY_LOG);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderProblem, setOlderProblem] = useState<string | null>(null);
@@ -124,10 +143,10 @@ function Events({ api, action, tool, filtered }: EventsProps) {
   const load = useCallback(
     (signal: AbortSignal) =>
       loadNewest(
-        (before) => api.events({ action, tool, before, limit: PAGE_SIZE }, signal),
+        (before) => api.events({ action, tool, agent, before, limit: PAGE_SIZE }, signal),
         newestId.current,
       ),
-    [api, action, tool],
+    [api, action, tool, agent],
   );
   const apply = useCallback((page: EventPage) => {
     newestId.current = page.items[0]?.id ?? newestId.current;
@@ -151,7 +170,7 @@ function Events({ api, action, tool, filtered }: EventsProps) {
     setOlderProblem(null);
     try {
       const page = await api.events(
-        { action, tool, before, limit: PAGE_SIZE },
+        { action, tool, agent, before, limit: PAGE_SIZE },
         controller.signal,
       );
       if (!controller.signal.aborted) dispatch({ type: "older", page, before });
@@ -175,7 +194,7 @@ function Events({ api, action, tool, filtered }: EventsProps) {
           <p>{filtered ? "No events match these filters." : "No tool calls recorded yet."}</p>
           <p className="muted">
             {filtered
-              ? "The tool name must match exactly, including upper and lower case."
+              ? "Names must match exactly, including upper and lower case."
               : "Every tool call an agent makes through the gateway is listed here."}
           </p>
         </div>
@@ -259,6 +278,11 @@ const EventRow = memo(function EventRow({ event, today }: { event: AuditEvent; t
       </td>
       <td role="cell" className="who">
         <SessionId session={event.session} />
+        {event.agent !== null && (
+          <span className="muted detail">
+            Agent <ServerText text={event.agent} />
+          </span>
+        )}
         {event.session_labels.length > 0 && (
           <span className="muted detail">
             Has seen <ServerText text={event.session_labels.join(", ")} /> data

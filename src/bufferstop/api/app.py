@@ -3,7 +3,7 @@
 import asyncio
 import hmac
 import logging
-from collections.abc import AsyncIterator, Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from pathlib import Path
@@ -100,7 +100,7 @@ def create_app(
     app.add_middleware(_SecurityHeaders)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.add_exception_handler(Exception, _server_error)
-    app.include_router(_gateway_routes(store, settings.gateway_token))
+    app.include_router(_gateway_routes(store, settings.gateway_token, settings.agent_tokens))
     app.include_router(_operator_routes(store, settings.operator_token))
 
     @app.api_route(
@@ -125,17 +125,29 @@ async def _expire_regularly(store: Store) -> None:
         await asyncio.sleep(EXPIRE_INTERVAL)
 
 
-def _gateway_routes(store: Store, token: str) -> APIRouter:
-    router = APIRouter(prefix="/api/gateway", route_class=_require(token))
+def _gateway_routes(store: Store, shared: str, agents: Mapping[str, str]) -> APIRouter:
+    tokens: list[tuple[str, str | None]] = [(token, name) for name, token in agents.items()]
+    if shared:
+        tokens.append((shared, None))
+    router = APIRouter(prefix="/api/gateway", route_class=_require(*tokens))
+
+    def agent_of(request: Request, claimed: str | None) -> str | None:
+        """An agent's own token decides its name. With the shared one, the gateway says it."""
+        own: str | None = request.state.agent
+        if own is None and claimed in agents:
+            raise HTTPException(403, "This agent has a token of its own")
+        return own or claimed
 
     @router.post("/events", status_code=201)
-    def add_event(event: NewEvent) -> Event:
-        return store.add_event(event)
+    def add_event(event: NewEvent, request: Request) -> Event:
+        agent = agent_of(request, event.agent)
+        return store.add_event(event.model_copy(update={"agent": agent}))
 
     @router.post("/approvals", status_code=201)
-    def add_approval(approval: NewApproval) -> ApprovalState:
+    def add_approval(approval: NewApproval, request: Request) -> ApprovalState:
+        agent = agent_of(request, approval.agent)
         try:
-            return store.add_approval(approval)
+            return store.add_approval(approval.model_copy(update={"agent": agent}))
         except TooManyPendingError:
             raise HTTPException(
                 429, f"The session already has {MAX_PENDING_PER_SESSION} pending approvals"
@@ -165,7 +177,7 @@ def _gateway_routes(store: Store, token: str) -> APIRouter:
 
 
 def _operator_routes(store: Store, token: str) -> APIRouter:
-    router = APIRouter(prefix="/api", route_class=_require(token))
+    router = APIRouter(prefix="/api", route_class=_require((token, None)))
 
     @router.get("/session", status_code=204)
     def check_session() -> None:
@@ -209,15 +221,19 @@ def _operator_routes(store: Store, token: str) -> APIRouter:
         before: Annotated[int | None, Query(ge=1, le=MAX_ID)] = None,
         action: Action | None = None,
         tool: Name | None = None,
+        agent: Name | None = None,
     ) -> EventPage:
-        return store.list_events(limit, before, action, tool)
+        return store.list_events(limit, before, action, tool, agent)
 
     return router
 
 
-def _require(token: str) -> type[APIRoute]:
-    """A route that checks the token before anything else, including reading the body."""
-    expected = token.encode()
+def _require(*tokens: tuple[str, str | None]) -> type[APIRoute]:
+    """A route that checks the token before anything else, including reading the body.
+
+    Each token comes with the name of the agent it belongs to, if it belongs to one.
+    """
+    expected = [(token.encode(), agent) for token, agent in tokens]
 
     class TokenRoute(APIRoute):
         def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
@@ -226,11 +242,16 @@ def _require(token: str) -> type[APIRoute]:
             async def check(request: Request) -> Response:
                 scheme, _, given = request.headers.get("authorization", "").partition(" ")
                 # Starlette decodes headers as Latin-1, so this restores the exact bytes.
-                valid = hmac.compare_digest(given.encode("latin-1"), expected)
-                if scheme.lower() != "bearer" or not valid:
+                found = [
+                    agent
+                    for token, agent in expected
+                    if hmac.compare_digest(given.encode("latin-1"), token)
+                ]
+                if scheme.lower() != "bearer" or not found:
                     raise HTTPException(
                         401, "Invalid or missing token", headers={"WWW-Authenticate": "Bearer"}
                     )
+                request.state.agent = found[0]
                 return await handler(request)
 
             return check

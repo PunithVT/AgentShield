@@ -1,12 +1,15 @@
 """Makes agent-supplied text safe to show to a person and to store."""
 
 import json
+import re
 import unicodedata
 from collections.abc import Iterable
 from typing import Any
 
 MAX_NAME = 200
 MAX_NAMES = 100
+# Simple on purpose, so that two agents cannot have names that look the same.
+AGENT_NAME = r"[a-z0-9][a-z0-9-]{0,39}"
 
 # Control, format (bidi and zero-width), surrogate, private-use, unassigned, and
 # line and paragraph separators.
@@ -34,6 +37,10 @@ def clean(text: str, limit: int = MAX_NAME) -> str:
     """Escape and shorten text for the audit log."""
     escaped = escape_hidden(text[: limit + 1])
     return escaped if len(escaped) <= limit else escaped[: limit - 1] + "…"
+
+
+def is_agent_name(text: str) -> bool:
+    return re.fullmatch(AGENT_NAME, text) is not None
 
 
 def clean_names(names: Iterable[str]) -> list[str]:

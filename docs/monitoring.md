@@ -21,6 +21,7 @@ export OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20your-key'
 | `gen_ai.tool.name` | The tool |
 | `bufferstop.action` | `allow`, `deny` or `require_approval` |
 | `bufferstop.rule` | The rule that decided, such as `data_flow` |
+| `gen_ai.agent.name` | The agent, if its gateway has a name |
 | `bufferstop.session` | One run of a gateway |
 | `bufferstop.session_labels` | What the session had handled before: `untrusted`, `private` |
 | `bufferstop.argument_names` | Names only. Values are never sent |

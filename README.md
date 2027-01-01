@@ -229,6 +229,27 @@ the database to an agent. An agent that runs as your user and can read your file
 Arguments are erased once a request is decided or withdrawn, and within a minute after it expires.
 If the API is not running at that time, they are erased when it next starts.
 
+### Several agents
+
+Give each agent its own gateway, and each gateway a name with `--agent`, such as `--agent research`.
+The log, the approval page and your [monitoring system](#send-the-log-to-your-monitoring-system) then
+show which agent made a call, and the activity page can show one agent's calls.
+
+With the shared gateway token, any gateway can use any name. To make sure of the name, give each
+agent a token of its own in `.env`:
+
+```bash
+BUFFERSTOP_GATEWAY_TOKENS=research=<token>,billing=<token>
+```
+
+Put each token in `BUFFERSTOP_GATEWAY_TOKEN` for that agent's gateway. The API then goes by the token,
+whatever name the gateway gives. You can leave the shared token in `.env` empty.
+
+- The name says which gateway a call came through, not which person or program is behind it. An agent
+  that can read another agent's token can use its name.
+- Names have up to 40 lower-case letters, digits and hyphens.
+- [The hook](#cover-claude-codes-own-tools) writes its own log, without a name.
+
 ### Where a value came from
 
 An approval request also says where the agent had seen the values it uses, such as
@@ -667,6 +688,7 @@ Planned: Docker files.
 - [x] **5e. Claude Code hook:** covers its own web, file and shell tools
 - [x] **5f. Tamper-evident log:** linked entries and a command that checks them
 - [x] **5g. Monitoring:** log entries as OpenTelemetry logs
+- [x] **5h. Named agents:** which agent made a call, with a token for each
 - [x] **6a. Process sandbox** for tool servers on Linux
 - [x] **6b. Single file to install**
 - [x] **7. Demos:** the five scenarios below, with a [video](docs/demo.mp4)

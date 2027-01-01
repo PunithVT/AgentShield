@@ -27,15 +27,17 @@ class JsonlAuditLog:
         watch: bool = False,
         key: bytes | None = None,
         export: Emit | None = None,
+        agent: str | None = None,
     ) -> None:
         self._session = session
+        self._agent = agent
         self._mode = {"mode": "watch"} if watch else {}
         self._file = LogFile(path, key)
         self._export = export
 
     async def write(self, call: ToolCall, decision: Decision, seen: frozenset[Label]) -> None:
         event: dict[str, Any] = {"time": datetime.now(UTC).isoformat()} | self._mode
-        event |= _event(self._session, call, decision, seen)
+        event |= _event(self._session, self._agent, call, decision, seen)
         written = await self._file.append(event)
         if self._export is not None:
             self._export(written)
@@ -47,19 +49,26 @@ class JsonlAuditLog:
 class ApiAuditLog:
     """Sends each decision to the Bufferstop API, which adds the time."""
 
-    def __init__(self, client: ApiClient, session: str) -> None:
+    def __init__(self, client: ApiClient, session: str, agent: str | None = None) -> None:
         self._client = client
         self._session = session
+        self._agent = agent
 
     async def write(self, call: ToolCall, decision: Decision, seen: frozenset[Label]) -> None:
-        await self._client.post("/api/gateway/events", _event(self._session, call, decision, seen))
+        event = _event(self._session, self._agent, call, decision, seen)
+        await self._client.post("/api/gateway/events", event)
 
 
 def _event(
-    session: str, call: ToolCall, decision: Decision, seen: frozenset[Label]
+    session: str,
+    agent: str | None,
+    call: ToolCall,
+    decision: Decision,
+    seen: frozenset[Label],
 ) -> dict[str, Any]:
     return {
         "session": session,
+        **({} if agent is None else {"agent": agent}),
         # The agent chooses these names, so odd ones must not make logging fail.
         "tool": clean(call.name),
         "argument_names": clean_names(call.arguments),

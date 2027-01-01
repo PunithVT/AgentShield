@@ -1,7 +1,7 @@
 import { ApprovalRequest } from "./ApprovalRequest";
 import { Drills } from "./Drills";
 import { formatTime } from "./format";
-import { DrillLabel, OutcomeLabel, SessionId } from "./labels";
+import { Caller, DrillLabel, OutcomeLabel } from "./labels";
 import { isOpen } from "./queue";
 import { ServerText } from "./ServerText";
 import { endTime, PENDING_LIMIT, type ApprovalsState } from "./useApprovals";
@@ -78,8 +78,8 @@ export function Approvals(props: ApprovalsState) {
                   )}
                   <span className="muted">
                     {item.status === "withdrawn" && "Requested "}
-                    <time dateTime={endTime(item)}>{formatTime(endTime(item))}</time>, session{" "}
-                    <SessionId session={item.session} />
+                    <time dateTime={endTime(item)}>{formatTime(endTime(item))}</time>,{" "}
+                    <Caller agent={item.agent} session={item.session} />
                   </span>
                 </li>
               ))}

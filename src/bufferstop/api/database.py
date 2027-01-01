@@ -57,6 +57,7 @@ class EventRow(Base):
     __table_args__ = (
         Index("ix_events_action_id", "action", "id"),
         Index("ix_events_tool_id", "tool", "id"),
+        Index("ix_events_agent_id", "agent", "id"),
     )
 
     # SQLite only numbers rows itself when the key is a plain INTEGER.
@@ -65,6 +66,7 @@ class EventRow(Base):
     )
     time: Mapped[datetime] = mapped_column(UtcDateTime)
     session: Mapped[str] = mapped_column(String(100))
+    agent: Mapped[str | None] = mapped_column(String(40))
     tool: Mapped[str] = mapped_column(String(200))
     argument_names: Mapped[list[str]] = mapped_column(JSON)
     action: Mapped[str] = mapped_column(String(20))
@@ -97,6 +99,7 @@ class ApprovalRow(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     session: Mapped[str] = mapped_column(String(100))
+    agent: Mapped[str | None] = mapped_column(String(40))
     tool: Mapped[str] = mapped_column(String(200))
     # Null once the approval is decided, expired or withdrawn: the values may be sensitive.
     arguments: Mapped[str | None] = mapped_column(Text)
@@ -124,6 +127,7 @@ class DrillRow(Base):
     # When a planned drill is dropped, when a shown one expires, or when it was answered.
     ends_at: Mapped[datetime] = mapped_column(UtcDateTime)
     session: Mapped[str] = mapped_column(String(100))
+    agent: Mapped[str | None] = mapped_column(String(40))
     tool: Mapped[str] = mapped_column(String(200))
     rule: Mapped[str] = mapped_column(String(100))
     reason: Mapped[str] = mapped_column(Text)

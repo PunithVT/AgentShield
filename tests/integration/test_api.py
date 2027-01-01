@@ -125,7 +125,7 @@ def test_event_round_trip(api: TestClient, clock: Clock) -> None:
     assert response.json()["next_before"] is None
     assert datetime.fromisoformat(item.pop("time")) == clock.now
     assert isinstance(item.pop("id"), int)
-    assert item == EVENT
+    assert item == EVENT | {"agent": None}
 
 
 def test_event_pages_and_filters(api: TestClient) -> None:

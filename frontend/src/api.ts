@@ -33,6 +33,8 @@ export interface Origin {
 export interface Approval {
   id: string;
   session: string;
+  /** The agent's name, if its gateway has one. */
+  agent: string | null;
   tool: string;
   arguments: string | null;
   origins: Origin[] | null;
@@ -54,6 +56,8 @@ export interface AuditEvent {
   id: number;
   time: string;
   session: string;
+  /** The agent's name, if its gateway has one. */
+  agent: string | null;
   tool: string;
   argument_names: string[];
   action: Action;
@@ -76,6 +80,7 @@ export interface StopState {
 export interface EventQuery {
   action?: Action | undefined;
   tool?: string | undefined;
+  agent?: string | undefined;
   before?: number | undefined;
   limit: number;
 }

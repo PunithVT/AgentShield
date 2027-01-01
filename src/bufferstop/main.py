@@ -31,7 +31,7 @@ from bufferstop.proxy.upstream import ListingError
 from bufferstop.servers import Servers, check_names, from_options, load_servers
 from bufferstop.shared import SharedMemory
 from bufferstop.stop import ApiStop, StopFile, StopSwitch
-from bufferstop.text import clean
+from bufferstop.text import clean, is_agent_name
 from bufferstop.tokens import AGENT_TOKEN, GATEWAY_TOKEN, ConfigError, read_token
 from bufferstop.transport import (
     LOOPBACK,
@@ -95,6 +95,12 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--api-url",
         metavar="URL",
         help=f"send events and approvals to this Bufferstop API, using {GATEWAY_TOKEN}",
+    )
+    parser.add_argument(
+        "--agent",
+        type=_agent_name,
+        metavar="NAME",
+        help="name of the agent that uses this gateway, for the log and the approval page",
     )
     parser.add_argument(
         "--approval-timeout",
@@ -220,6 +226,14 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return args
 
 
+def _agent_name(value: str) -> str:
+    if not is_agent_name(value):
+        raise argparse.ArgumentTypeError(
+            "must have up to 40 lower-case letters, digits and hyphens"
+        )
+    return value
+
+
 def _port(value: str) -> int:
     port = int(value)
     if not 1 <= port <= 65535:
@@ -341,9 +355,9 @@ async def _serve_with_api(
     client: ApiClient,
     session: str,
 ) -> None:
-    approver = ApiApprover(client, session, args.approval_timeout)
+    approver = ApiApprover(client, session, args.approval_timeout, agent=args.agent)
     try:
-        audit = ApiAuditLog(client, session)
+        audit = ApiAuditLog(client, session, args.agent)
         await _serve(args, policy, servers, lock, audit, approver, (ApiStop(client),))
     finally:
         await client.close()
@@ -397,6 +411,7 @@ def main(argv: list[str] | None = None) -> int:
                 watch=args.watch,
                 key=own_key(),
                 export=None if exporter is None else exporter.add,
+                agent=args.agent,
             )
             run = _serve_with_file(args, policy, servers, lock, audit, exporter)
     except LogChangedError as exc:

@@ -54,6 +54,13 @@ test("Shows where values came from, untrusted content first", async () => {
   expect(within(request("tool_b")).queryByRole("list")).not.toBeInTheDocument();
 });
 
+test("Names the agent that asks, if it has a name", async () => {
+  server.approvals = [approval("a", { agent: "research" }), approval("b")];
+  await open();
+  expect(request("tool_a")).toHaveTextContent("From agent research, session 0a1b2c3d");
+  expect(request("tool_b")).toHaveTextContent("From session 0a1b2c3d");
+});
+
 test.each([
   ["Approve", "approve", "Approved"],
   ["Deny", "deny", "Denied"],
