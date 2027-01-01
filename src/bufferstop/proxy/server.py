@@ -29,6 +29,7 @@ from bufferstop.audit import AuditLog
 from bufferstop.finish import finish
 from bufferstop.models import Action, Decision, Label, ToolCall
 from bufferstop.policy import PolicyEngine, RunningCall
+from bufferstop.proxy.input_requests import INPUT_REFUSED, asked_for_input
 from bufferstop.proxy.origins import Origins
 from bufferstop.proxy.results import check_description, check_result
 from bufferstop.proxy.tool_lock import ToolLock
@@ -110,7 +111,8 @@ def create_proxy(
     file, a tool is only compared with its first appearance in the session.
 
     With `watch`, what the policy would do is logged and not done. Only the kill switch, the
-    limit on running calls and a failure of the gateway itself still stop a call.
+    limit on running calls, a failure of the gateway itself and a tool server that asks for
+    input still stop a call.
 
     With `memory`, only calls that Claude Code's hook has announced can run, and both remember
     the same things about the session.
@@ -271,6 +273,9 @@ def create_proxy(
         except Exception as exc:
             if isinstance(exc, MCPError) and not isinstance(exc, _NO_ANSWER):
                 may_still_run = False
+            if asked_for_input(exc):
+                await _log_denial(call, INPUT_REFUSED)
+                return _blocked(INPUT_REFUSED.reason)
             _log_failure("Tool server failed", exc)
             return _error("The tool server failed to complete the call.")
         finally:

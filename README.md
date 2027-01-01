@@ -67,8 +67,9 @@ With this policy enforced:
 Correct the policy, and remove `--watch` when the report shows only calls that should be stopped.
 
 - **Watching gives no protection.** Denied tools run, secrets are passed on and nobody is asked for
-  approval. Only the [kill switch](#stop-everything), the limit of 100 calls at once and a failure
-  of the gateway itself, such as a full disk, still stop a call.
+  approval. Only the [kill switch](#stop-everything), the limit of 100 calls at once, a failure of
+  the gateway itself, such as a full disk, and a [question from a tool
+  server](#questions-from-a-tool-server) still stop a call.
 - The report takes it that a person approves each request, and that a blocked call has no effect on
   later ones. Once the policy is enforced, the agent may act differently.
 - `--draft-policy` and `--watch` also work with `--url` and `--servers`. With `--api-url`, the
@@ -467,6 +468,39 @@ is then asked; without `--api-url` the call is blocked. Change it with `detectio
 **This is a best effort.** Names, addresses, encoded or split values, images and files are not
 checked, and some harmless text will match. The data-flow rule does not depend on it.
 
+## Oversized results
+
+One huge result can fill the agent's memory, push out its instructions and cost a lot. Bufferstop
+withholds a result with more than 200,000 characters of text, which is roughly 50,000 tokens, or
+10,000,000 characters of images and other encoded files (about 7.5 MB). The agent is told the size
+and the limit, so it can ask for less. Change the limits for all tools, or for one:
+
+```yaml
+result_size:
+  text: 100000
+tools:
+  export_report:
+    action: allow
+    result_size: {text: 1000000}   # At most 16,000,000.
+```
+
+- The tool has already run, so a withheld result does not undo what it did.
+- Nothing is cut short: an agent could take half an answer for the whole.
+- Text and structured data are measured separately, because many servers send the same data as both.
+- This covers tools behind the gateway, not the tools built into your agent. Your agent may also have a
+  lower limit of its own.
+- Over HTTP, Bufferstop stops reading a single answer at 32 MB. A server started with a command has
+  no such limit, so a faulty one can still use up the memory.
+
+## Questions from a tool server
+
+MCP lets a tool server ask for something in the middle of a call: an answer from the user
+(elicitation), text from the agent's model (sampling) or the agent's folders (roots). Bufferstop
+refuses all three, because the question could trick the user or the model, and the answer would
+reach the server around the policy. The call then fails, and the agent is told why. The log shows
+`input_request_refused`. There is no setting to allow it yet, so a tool that cannot work without an
+answer does not work behind Bufferstop.
+
 ## Prompt injection
 
 Bufferstop looks for text that tries to instruct the agent: fixed rules check tool results and
@@ -546,6 +580,7 @@ bufferstop/
 │   ├── approval.py        # Waits for a person's decision
 │   ├── stop.py            # Kill switch
 │   ├── watch.py           # Watch-only mode and its report
+│   ├── http_client.py     # Limits how much a remote tool server can send
 │   ├── sandbox.py         # Limits what a tool server can reach
 │   ├── transport.py       # Connections over stdio and HTTP
 │   └── api/               # FastAPI service, database and its Alembic migrations
@@ -566,6 +601,7 @@ Planned: Docker files.
 - [x] **1a. Tool control:** MCP proxy, YAML policy, data-flow rule and audit file
 - [x] **1b. Approvals:** FastAPI service, PostgreSQL audit storage and a web page
 - [x] **2. Data protection:** secret and PII detection
+- [x] **2b. Result limits:** oversized results are withheld, and a tool server's questions refused
 - [x] **3a. Injection detection:** rules for tool results and descriptions
 - [x] **3b. Kill switch, tool lock and tool call chains**
 - [x] **3c. Injection classifier:** a small model for what the rules miss

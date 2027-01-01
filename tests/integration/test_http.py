@@ -221,6 +221,18 @@ class Handler(BaseHTTPRequestHandler):
             error = {"code": -32601, "message": "no"}
             return self.answer(200, {"jsonrpc": "2.0", "id": id, "error": error})
         calls.append(1)
+        if sys.argv[2] == "huge" and len(calls) == 1:
+            return self.answer(200, reply({"content": [{"type": "text", "text": "x" * 2**25}]}))
+        if sys.argv[2] == "huge" and len(calls) == 2:
+            text = json.dumps(reply({"content": [{"type": "text", "text": "x" * 2**21}]}))
+            data = f"event: message\\ndata: {text}\\n\\n".encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            return self.wfile.write(data)
+        if sys.argv[2] == "huge":
+            return self.answer(200, reply({"content": [{"type": "text", "text": "ok"}]}))
         if len(calls) == 1:  # Hang up in the middle of the answer.
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -271,6 +283,22 @@ def test_gateway_survives_a_lost_connection_and_a_forgotten_session(tmp_path: Pa
         asyncio.run(asyncio.wait_for(scenario(port), 25))
         # The server never answers the goodbye, and that must not delay the exit.
         assert time.monotonic() - started < 15
+
+
+def test_huge_answers_are_refused_and_the_gateway_goes_on(tmp_path: Path) -> None:
+    async def scenario(port: int) -> None:
+        args = ["-m", "bufferstop.main", "--policy", str(ROOT / "policies/default.yaml")]
+        args += ["--audit-log", str(tmp_path / "audit.jsonl")]
+        args += ["--url", f"http://127.0.0.1:{port}/mcp"]
+        async with Client(StdioServerParameters(command=sys.executable, args=args)) as agent:
+            answers = [(await agent.call_tool("read_config", {})).content[0].text for _ in range(3)]
+        # The first is never read to the end. The second is, and the policy then withholds it.
+        assert "failed" in answers[0]
+        assert "the limit is 200,000" in answers[1]
+        assert answers[2] == "ok"
+
+    with faulty("huge") as port:
+        asyncio.run(asyncio.wait_for(scenario(port), 25))
 
 
 @pytest.mark.parametrize("mode", ["malformed", "version"])
