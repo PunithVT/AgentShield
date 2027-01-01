@@ -99,6 +99,8 @@ class ToolRule(BaseModel):
     # Sensitive data this tool is meant to receive, such as a password for a login tool.
     accepts: frozenset[Category] = frozenset()
     result_size: ToolResultSize = Field(default_factory=ToolResultSize)
+    # Whether the tool server may ask the person a question while this tool runs.
+    may_ask: bool = Field(default=False, strict=True)
 
     @property
     def has_trusted_destinations(self) -> bool:

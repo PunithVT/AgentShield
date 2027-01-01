@@ -8,6 +8,8 @@ import anyio
 from mcp import Client
 from mcp.types import CallToolResult, ListToolsResult, Tool
 
+from bufferstop.proxy.questions import Ask, QuestionRouter
+
 ONLY_SERVER = ""  # The name of a server whose tools keep their own names.
 SEPARATOR = "__"
 _LIST_TIMEOUT = 30
@@ -21,6 +23,8 @@ class ToolClient(Protocol):
 
 
 class Upstream(Protocol):
+    questions: QuestionRouter | None  # Only if the server may ask something during a call.
+
     def session(self) -> AbstractAsyncContextManager[ToolClient]:
         """Wait until the server is connected. A call can then be sent without more waiting."""
 
@@ -28,8 +32,9 @@ class Upstream(Protocol):
 class DirectUpstream:
     """A connection that stays open as long as the gateway runs."""
 
-    def __init__(self, client: Client) -> None:
+    def __init__(self, client: Client, questions: QuestionRouter | None = None) -> None:
         self._client = client
+        self.questions = questions
 
     @asynccontextmanager
     async def session(self) -> AsyncIterator[ToolClient]:
@@ -53,11 +58,19 @@ class ToolServers:
     @asynccontextmanager
     async def connected(
         self, tool: str
-    ) -> AsyncIterator[Callable[[dict[str, Any]], Awaitable[CallToolResult]]]:
+    ) -> AsyncIterator[Callable[[dict[str, Any], Ask | None], Awaitable[CallToolResult]]]:
         """Wait for the tool's server. Yields what sends the call, without more waiting."""
         server, name = self._find(tool)
-        async with self._servers[server].session() as client:
-            yield lambda arguments: client.call_tool(name, arguments)
+        upstream = self._servers[server]
+        async with upstream.session() as client:
+
+            async def send(arguments: dict[str, Any], ask: Ask | None) -> CallToolResult:
+                if upstream.questions is None:
+                    return await client.call_tool(name, arguments)
+                with upstream.questions.during(ask):
+                    return await client.call_tool(name, arguments)
+
+            yield send
 
     async def list_from(self, tool: str) -> list[Tool]:
         """List the tools of the server that has this tool, or raise."""

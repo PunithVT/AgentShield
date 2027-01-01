@@ -18,6 +18,7 @@ from mcp.types import (
     INVALID_PARAMS,
     CallToolRequestParams,
     CallToolResult,
+    InputRequiredResult,
     ListToolsResult,
     PaginatedRequestParams,
     TextContent,
@@ -31,6 +32,15 @@ from bufferstop.models import Action, Decision, Label, ToolCall
 from bufferstop.policy import PolicyEngine, RunningCall
 from bufferstop.proxy.input_requests import INPUT_REFUSED, asked_for_input
 from bufferstop.proxy.origins import Origins
+from bufferstop.proxy.questions import (
+    Deliver,
+    HeldCalls,
+    Interview,
+    answer_in,
+    can_ask,
+    deliver_directly,
+    returns_questions,
+)
 from bufferstop.proxy.results import check_description, check_result
 from bufferstop.proxy.tool_lock import ToolLock
 from bufferstop.proxy.upstream import (
@@ -85,6 +95,15 @@ _UNANNOUNCED = Decision(
     ),
 )
 _CALL_ID = "claudecode/toolUseId"  # Claude Code sends this with each call.
+_NOT_WAITING = Decision(
+    action=Action.DENY,
+    rule="question_closed",
+    reason=(
+        "This call does not wait for an answer any more. It may have taken effect, so check that "
+        "before you call the tool again."
+    ),
+)
+_UNFINISHED = "The call did not finish, but part of it may have taken effect."
 _NO_ANSWER = (ConnectionClosedError, RequestTimeoutError)
 _CANCELLED = Decision(
     action=Action.DENY,
@@ -126,6 +145,7 @@ def create_proxy(
     origins = None if approver is None or watch else Origins()  # Only a person uses them.
     active = 0
     flagged: set[str] = set()  # Tools whose description was already logged.
+    held = HeldCalls()
     unlogged: dict[str, Decision] = {}  # Blocked tools. Kept until the log write works.
 
     async def review(tools: list[Tool]) -> list[Tool]:
@@ -228,20 +248,44 @@ def create_proxy(
         return ListToolsResult(tools=tools)
 
     async def call_tool(
-        _: ServerRequestContext[Any], params: CallToolRequestParams
-    ) -> CallToolResult:
+        ctx: ServerRequestContext[Any], params: CallToolRequestParams
+    ) -> CallToolResult | InputRequiredResult:
         nonlocal active
         call = ToolCall(name=params.name, arguments=params.arguments or {})
+        if params.request_state is not None:
+            # The rest of a call that was checked when it started.
+            resumed = await held.resume(
+                call, params.request_state, answer_in(params.input_responses)
+            )
+            if resumed is None:
+                await _log_denial(call, _NOT_WAITING)
+            return resumed or _blocked(_NOT_WAITING.reason)
         if active >= _MAX_ACTIVE:
             await _log_denial(call, _TOO_MANY)
             return _blocked(_TOO_MANY.reason)
-        active += 1
-        try:
-            return await check_and_forward(call, (params.meta or {}).get(_CALL_ID))
-        finally:
+
+        async def run(deliver: Deliver | None) -> CallToolResult:
+            return await check_and_forward(call, (params.meta or {}).get(_CALL_ID), deliver)
+
+        def ended() -> None:
+            nonlocal active
             active -= 1
 
-    async def check_and_forward(call: ToolCall, call_id: object) -> CallToolResult:
+        active += 1
+        can_answer = engine.may_ask(call.name) and can_ask(ctx)
+        if can_answer and returns_questions(ctx):
+            return await held.start(call, run, ended)
+        try:
+            return await run(deliver_directly(ctx) if can_answer else None)
+        finally:
+            ended()
+
+    async def stopped() -> Decision | None:
+        return _STOPPED if await _is_stopped(switches) else None
+
+    async def check_and_forward(
+        call: ToolCall, call_id: object, deliver: Deliver | None
+    ) -> CallToolResult:
         try:
             if memory is not None:
                 session = memory.session_of(call_id)
@@ -259,6 +303,11 @@ def create_proxy(
         if isinstance(outcome, str):
             return _blocked(outcome)
 
+        async def log(decision: Decision) -> None:
+            await finish(audit.write(call, decision, engine.seen))
+
+        interview = Interview(call, deliver, engine, log, stopped, watch)
+        ask = interview.ask if engine.may_ask(call.name) else None
         may_still_run = False
         try:
             async with servers.connected(call.name) as send:
@@ -268,11 +317,13 @@ def create_proxy(
                     return _blocked(refused.reason)
                 engine.record_sent(outcome)
                 may_still_run = True  # Until the server answers, even if the agent gives up.
-                result = await send(call.arguments)
+                result = await send(call.arguments, ask)
                 may_still_run = False
         except Exception as exc:
             if isinstance(exc, MCPError) and not isinstance(exc, _NO_ANSWER):
                 may_still_run = False
+            if interview.refused is not None:
+                return _blocked(f"{interview.refused.reason} {_UNFINISHED}")
             if asked_for_input(exc):
                 await _log_denial(call, INPUT_REFUSED)
                 return _blocked(INPUT_REFUSED.reason)

@@ -549,10 +549,40 @@ tools:
 
 MCP lets a tool server ask for something in the middle of a call: an answer from the user
 (elicitation), text from the agent's model (sampling) or the agent's folders (roots). Bufferstop
-refuses all three, because the question could trick the user or the model, and the answer would
-reach the server around the policy. The call then fails, and the agent is told why. The log shows
-`input_request_refused`. There is no setting to allow it yet, so a tool that cannot work without an
-answer does not work behind Bufferstop.
+refuses all three by default, because the question could trick the user or the model, and the answer
+would reach the server around the policy. The call then fails, and the agent is told why. The log
+shows `input_request_refused`.
+
+If a tool needs an answer from you, for example to confirm a deletion, allow it for that tool:
+
+```yaml
+  delete_files:
+    action: allow
+    may_ask: true
+```
+
+Your agent's program then shows the question, if it can. Bufferstop puts the name of the tool in
+front of it, and checks both directions:
+
+- **The question** is refused if it asks for a password or key, or contains a link, a secret or a
+  form with hidden characters. If it seems to contain instructions, the session counts as untrusted.
+- **The answer** follows the rules for arguments: secrets are refused, and a limit on an argument
+  also applies to a field of the same name. After untrusted content and private data, free text is
+  not sent to an `external` tool. Yes or no, and choices that the form offers, always pass.
+- What would need approval in an argument is refused in an answer.
+- A call can ask 5 questions, and each waits 5 minutes at most. Your agent may give up earlier.
+- The log shows that a question was asked and answered, never the text.
+
+**Limits**
+
+- `may_ask` covers forms only. Requests to open a web page, such as a sign-in page, and requests
+  for the model or the folders stay refused.
+- Some agents answer by themselves, so an answer is no proof that a person saw the question. Use
+  `require_approval` for that.
+- The check for passwords looks for certain English words, so it can be avoided, and it also refuses
+  some harmless questions. For a tool that is meant to receive secrets, set `accepts: [secrets]`.
+- With older protocol versions, a question does not say which call it belongs to. It is refused
+  while several calls to that server are running.
 
 ## Prompt injection
 
@@ -655,6 +685,7 @@ Planned: Docker files.
 - [x] **1b. Approvals:** FastAPI service, PostgreSQL audit storage and a web page
 - [x] **2. Data protection:** secret and PII detection
 - [x] **2b. Result limits:** oversized results are withheld, and a tool server's questions refused
+- [x] **2c. Questions during a call:** chosen tools may ask, with checks on question and answer
 - [x] **3a. Injection detection:** rules for tool results and descriptions
 - [x] **3b. Kill switch, tool lock and tool call chains**
 - [x] **3c. Injection classifier:** a small model for what the rules miss
