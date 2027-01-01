@@ -53,9 +53,11 @@ class ApiApprover:
         timeout: int,
         poll_interval: float = 1.0,
         grace: float = 15.0,
+        agent: str | None = None,
     ) -> None:
         self._client = client
         self._session = session
+        self._agent = agent
         self._timeout = timeout
         self._poll_interval = poll_interval
         self._grace = grace
@@ -67,8 +69,9 @@ class ApiApprover:
         if len(arguments) > MAX_ARGUMENTS:
             # Shortening it would hide part of the call from the approver.
             raise ApprovalError("The arguments are too long for a person to review.")
-        body = {
+        body: dict[str, object] = {
             "session": self._session,
+            "agent": self._agent,
             "tool": clean(call.name),
             "arguments": arguments,
             "rule": decision.rule,

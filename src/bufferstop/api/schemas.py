@@ -8,6 +8,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstra
 
 from bufferstop.approval import MAX_ARGUMENTS, MAX_TIMEOUT, MIN_TIMEOUT, ApprovalStatus
 from bufferstop.models import MAX_ORIGINS, Action, Origin
+from bufferstop.text import AGENT_NAME
 
 
 def _no_nul(value: str) -> str:
@@ -22,9 +23,12 @@ ShortText = Annotated[str, StringConstraints(min_length=1, max_length=100), Afte
 Reason = Annotated[str, StringConstraints(max_length=2000), AfterValidator(_no_nul)]
 Arguments = Annotated[str, StringConstraints(max_length=MAX_ARGUMENTS), AfterValidator(_no_nul)]
 
+AgentName = Annotated[str, StringConstraints(pattern=f"^{AGENT_NAME}$")]
+
 
 class NewEvent(BaseModel):
     session: ShortText
+    agent: AgentName | None = None
     tool: Name
     argument_names: list[Name] = Field(max_length=200)
     action: Action
@@ -39,6 +43,7 @@ class Event(BaseModel):
     id: int
     time: datetime
     session: str
+    agent: str | None
     tool: str
     argument_names: list[str]
     action: Action
@@ -54,6 +59,7 @@ class EventPage(BaseModel):
 
 class NewApproval(BaseModel):
     session: ShortText
+    agent: AgentName | None = None
     tool: Name
     arguments: Arguments
     rule: ShortText
@@ -88,6 +94,7 @@ class DrillChange(BaseModel):
 
 class Approval(ApprovalState):
     session: str
+    agent: str | None
     tool: str
     arguments: str | None
     origins: list[Origin] | None  # Erased together with the arguments.

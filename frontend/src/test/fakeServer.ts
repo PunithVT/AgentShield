@@ -8,6 +8,7 @@ export function approval(id: string, change: Partial<Approval> = {}): Approval {
   return {
     id,
     session: "0a1b2c3d-4e5f-6789",
+    agent: null,
     tool: `tool_${id}`,
     arguments: `{"id": "${id}"}`,
     origins: [],
@@ -29,6 +30,7 @@ export function auditEvent(id: number, change: Partial<AuditEvent> = {}): AuditE
     id,
     time: "2026-01-01T10:00:00+00:00",
     session: "s1",
+    agent: null,
     tool: `tool_${id}`,
     argument_names: ["to"],
     action: "allow",
@@ -102,10 +104,12 @@ export class FakeServer {
       const before = Number(url.searchParams.get("before") ?? Infinity);
       const action = url.searchParams.get("action");
       const tool = url.searchParams.get("tool");
+      const agent = url.searchParams.get("agent");
       const matches = this.events
         .filter((event) => event.id < before)
         .filter((event) => action === null || event.action === action)
         .filter((event) => tool === null || event.tool === tool)
+        .filter((event) => agent === null || event.agent === agent)
         .sort((a, b) => b.id - a.id);
       const items = matches.slice(0, limit);
       const more = matches.length > limit;

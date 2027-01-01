@@ -109,6 +109,24 @@ export function EventLabel({ event }: { event: AuditEvent }) {
   );
 }
 
+/** Who made a call: the agent's name, if it has one, and the session. */
+export function Caller({ agent, session }: { agent: string | null; session: string }) {
+  return (
+    <>
+      {agent !== null && (
+        <>
+          agent{" "}
+          <strong>
+            <ServerText text={agent} />
+          </strong>
+          ,{" "}
+        </>
+      )}
+      session <SessionId session={session} />
+    </>
+  );
+}
+
 /** A shortened session id. The full one is in the tooltip. */
 export function SessionId({ session }: { session: string }) {
   return (

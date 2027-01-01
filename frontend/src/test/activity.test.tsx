@@ -92,6 +92,18 @@ test("filters by decision and exact tool name", async () => {
   await screen.findByText("read");
 });
 
+test("shows the agent's name and filters by it", async () => {
+  server.events = [auditEvent(1, { agent: "research" }), auditEvent(2)];
+  render(<Activity api={api} />);
+  await screen.findByText("tool_2");
+  expect(screen.getByText("tool_1").closest("tr")).toHaveTextContent("Agent research");
+  expect(screen.getByText("tool_2").closest("tr")).not.toHaveTextContent("Agent");
+  await userEvent.type(screen.getByLabelText("Exact agent name"), "research{Enter}");
+  await waitFor(() => {
+    expect(shownIds()).toEqual([1]);
+  });
+});
+
 test("a failed catch-up is not applied in part", async () => {
   const fetchPage = vi
     .fn<(before?: number) => Promise<{ items: ReturnType<typeof range>; next_before: number }>>()

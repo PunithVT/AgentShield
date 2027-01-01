@@ -149,7 +149,12 @@ class Store:
         return report
 
     def list_events(
-        self, limit: int, before: int | None, action: Action | None, tool: str | None
+        self,
+        limit: int,
+        before: int | None,
+        action: Action | None,
+        tool: str | None,
+        agent: str | None = None,
     ) -> EventPage:
         query = select(EventRow).order_by(EventRow.id.desc()).limit(limit + 1)
         if before is not None:
@@ -158,6 +163,8 @@ class Store:
             query = query.where(EventRow.action == action.value)
         if tool is not None:
             query = query.where(EventRow.tool == tool)
+        if agent is not None:
+            query = query.where(EventRow.agent == agent)
         with Session(self.engine) as db:
             items = [Event.model_validate(row) for row in db.scalars(query)]
         more = len(items) > limit
@@ -340,6 +347,7 @@ class Store:
                 due_at=due,
                 ends_at=due + DRILL_KEEP,
                 session=new.session,
+                agent=new.agent,
                 tool=new.tool,
                 rule=new.rule,
                 reason=new.reason,
@@ -373,6 +381,7 @@ class Store:
                 ApprovalRow(
                     id=drill.id,
                     session=drill.session,
+                    agent=drill.agent,
                     tool=drill.tool,
                     arguments=drill.arguments,
                     origins=drill.origins,
@@ -439,6 +448,8 @@ def _content(row: EventRow) -> dict[str, Any]:
     return {
         "time": row.time.isoformat(),
         "session": row.session,
+        # Left out if there is none, as in events from before agents had names.
+        **({} if row.agent is None else {"agent": row.agent}),
         "tool": row.tool,
         "argument_names": row.argument_names,
         "action": row.action,

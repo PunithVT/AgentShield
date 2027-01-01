@@ -3,7 +3,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ApprovalStatus, Decision } from "./api";
 import { formatTimeLeft, plural } from "./format";
 import { CheckIcon, ClockIcon, CrossIcon, WarningIcon } from "./icons";
-import { DrillLabel, OutcomeLabel, SessionId } from "./labels";
+import { Caller, DrillLabel, OutcomeLabel } from "./labels";
 import { hasForeignAddress, splitLookAlikes } from "./lookAlikes";
 import { OriginList } from "./OriginList";
 import { isExpired, type Entry } from "./queue";
@@ -110,7 +110,7 @@ export function ApprovalRequest({ entry, now, settledAs, onDecide }: Props) {
           </p>
         ) : (
           <p className="muted">
-            Session <SessionId session={approval.session} />, rule{" "}
+            From <Caller agent={approval.agent} session={approval.session} />, rule{" "}
             <span className="rule">
               <ServerText text={approval.rule} />
             </span>
