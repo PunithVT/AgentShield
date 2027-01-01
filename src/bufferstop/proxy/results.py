@@ -1,5 +1,6 @@
 """Checks what a tool returned before the agent sees it."""
 
+import json
 from typing import Any
 
 from mcp.types import CallToolResult, Tool
@@ -8,7 +9,7 @@ from bufferstop.detectors import find_in_value, redact_value
 from bufferstop.detectors.classifier import looks_like_injection
 from bufferstop.detectors.injection import find_injection_in_value
 from bufferstop.models import Action, Decision
-from bufferstop.policy import InjectionAction, PolicyEngine, ResultAction
+from bufferstop.policy import InjectionAction, PolicyEngine, ResultAction, ResultSize
 
 
 def check_result(
@@ -16,14 +17,19 @@ def check_result(
 ) -> tuple[CallToolResult, Decision | None]:
     """Return the result to pass on, and a decision to log if anything was found.
 
-    Images, audio and other encoded files are passed on unchecked.
+    Of images, audio and other encoded files, only the size is checked.
     """
+    data = result.model_dump(mode="json", by_alias=True, exclude_none=True)
+    files = _take_files(data)
+    too_large = _check_size(data, files, engine.result_size(tool))
+    if too_large is not None:
+        # First, because looking through a huge result would hold up every other call.
+        return result, too_large
+
     checks = engine.result_checks()
     look_for_injection = engine.injection.in_results is not InjectionAction.ALLOW
     if not checks and not look_for_injection:
         return result, None
-    data = result.model_dump(mode="json", by_alias=True, exclude_none=True)
-    files = _take_files(data)
 
     injection = find_injection_in_value(data) if look_for_injection else frozenset()
     if injection:
@@ -86,6 +92,28 @@ def check_description(tool: Tool, engine: PolicyEngine) -> Decision | None:
         f"instructions for the agent: {_names(found)}."
     )
     return Decision(action=Action.ALLOW, rule="injection_in_description", reason=reason)
+
+
+def _check_size(
+    data: dict[str, Any], files: list[tuple[int, str]], limit: ResultSize
+) -> Decision | None:
+    # Many servers send the same data twice, as text and structured. Agents read only one.
+    structured = data.get("structuredContent")
+    rest = {key: value for key, value in data.items() if key != "structuredContent"}
+    text = max(len(json.dumps(part, ensure_ascii=False)) for part in (structured, rest))
+    encoded = sum(len(value) for _, value in files)
+    for size, most, what in ((text, limit.text, "text"), (encoded, limit.files, "encoded files")):
+        if size > most:
+            return Decision(
+                action=Action.DENY,
+                rule="result_too_large",
+                reason=(
+                    f"The tool ran, but its result was withheld. It held about {size:,} characters "
+                    f"of {what}, and the limit is {most:,}. Ask for less at once, for example "
+                    "with a filter or a smaller page."
+                ),
+            )
+    return None
 
 
 def _take_files(data: dict[str, Any]) -> list[tuple[int, str]]:

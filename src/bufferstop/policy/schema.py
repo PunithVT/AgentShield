@@ -65,6 +65,30 @@ class ArgumentRule(BaseModel):
         return value
 
 
+_MAX_SIZE = 16_000_000  # Larger answers over HTTP may be refused before the policy is asked.
+
+
+class ToolResultSize(BaseModel):
+    """Limits for one tool. What is left out follows the policy's `result_size`."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    text: int | None = Field(default=None, strict=True, ge=1, le=_MAX_SIZE)
+    files: int | None = Field(default=None, strict=True, ge=0, le=_MAX_SIZE)
+
+
+class ResultSize(BaseModel):
+    """The most characters that one result may hold. A larger result is withheld.
+
+    `files` is for images and other encoded files, in characters of base64.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    text: int = Field(default=200_000, strict=True, ge=1, le=_MAX_SIZE)
+    files: int = Field(default=10_000_000, strict=True, ge=0, le=_MAX_SIZE)
+
+
 class ToolRule(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -74,6 +98,7 @@ class ToolRule(BaseModel):
     arguments: dict[str, ArgumentRule] = Field(default_factory=dict)
     # Sensitive data this tool is meant to receive, such as a password for a login tool.
     accepts: frozenset[Category] = frozenset()
+    result_size: ToolResultSize = Field(default_factory=ToolResultSize)
 
     @property
     def has_trusted_destinations(self) -> bool:
@@ -269,6 +294,7 @@ class Policy(BaseModel):
     data_flow: DataFlowRule = Field(default_factory=DataFlowRule)
     detection: DetectionRule = Field(default_factory=DetectionRule)
     destructive: DestructiveRule = Field(default_factory=DestructiveRule)
+    result_size: ResultSize = Field(default_factory=ResultSize)
     chains: tuple[ChainRule, ...] = ()
     agent_tools: AgentToolsRule = Field(default_factory=AgentToolsRule)
     tools: dict[str, ToolRule]
