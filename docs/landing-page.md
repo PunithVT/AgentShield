@@ -58,7 +58,7 @@ beside the numbers.
 - **That the paper tested Bufferstop, or proves it works.** It did neither.
 - **"Stops all prompt injection" or "unbreakable".** The rules depend on correct tool labels
   and on the agent having no other route to its tools. See the limits in the README.
-- **A general block rate, such as "blocks 79% of attacks".** Our 14 attacks are a small set
+- **A general block rate, such as "blocks 78% of attacks".** Our 18 attacks are a small set
   that we wrote ourselves, not a public benchmark.
 
 ## Evidence to collect for a real comparison
