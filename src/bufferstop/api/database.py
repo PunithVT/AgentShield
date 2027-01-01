@@ -86,6 +86,7 @@ class ApprovalRow(Base):
     tool: Mapped[str] = mapped_column(String(200))
     # Null once the approval is decided, expired or withdrawn: the values may be sensitive.
     arguments: Mapped[str | None] = mapped_column(Text)
+    origins: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON(none_as_null=True))
     rule: Mapped[str] = mapped_column(String(100))
     reason: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20))
@@ -116,6 +117,7 @@ class DrillRow(Base):
     # These can be sensitive, so they are null once the drill has ended.
     argument: Mapped[str | None] = mapped_column(Text)
     arguments: Mapped[str | None] = mapped_column(Text)
+    origins: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON(none_as_null=True))
     was: Mapped[str | None] = mapped_column(Text)
     became: Mapped[str | None] = mapped_column(Text)
 

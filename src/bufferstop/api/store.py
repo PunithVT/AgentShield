@@ -24,6 +24,7 @@ from bufferstop.api.schemas import (
 )
 from bufferstop.approval import ApprovalStatus
 from bufferstop.models import Action
+from bufferstop.text import clean
 
 MAX_PENDING_PER_SESSION = 20
 # A drill waits this long, so that it does not appear next to the request it copies.
@@ -136,7 +137,7 @@ class Store:
                     created_at=now,
                     expires_at=now + timedelta(seconds=new.timeout_seconds),
                     decided_at=None,
-                    **new.model_dump(exclude={"timeout_seconds"}),
+                    **new.model_dump(mode="json", exclude={"timeout_seconds"}),
                 )
                 db.add(row)
                 db.flush()
@@ -180,7 +181,7 @@ class Store:
             changed = db.scalars(
                 update(ApprovalRow)
                 .where(ApprovalRow.id == approval_id, _is_pending, ApprovalRow.expires_at > now)
-                .values(status=status.value, decided_at=now, arguments=None)
+                .values(status=status.value, decided_at=now, arguments=None, origins=None)
                 .returning(ApprovalRow.id)
             ).all()
             found = _find(db, approval_id)
@@ -199,7 +200,7 @@ class Store:
             db.execute(
                 update(ApprovalRow)
                 .where(ApprovalRow.id == approval_id, _is_pending, ~_is_drill)
-                .values(status=ApprovalStatus.WITHDRAWN.value, arguments=None)
+                .values(status=ApprovalStatus.WITHDRAWN.value, arguments=None, origins=None)
                 .execution_options(synchronize_session=False)
             )
             found = None if db.get(DrillRow, approval_id) else _find(db, approval_id)
@@ -237,7 +238,7 @@ class Store:
         db.execute(
             update(ApprovalRow)
             .where(_is_pending, ApprovalRow.expires_at <= now)
-            .values(status=ApprovalStatus.EXPIRED.value, arguments=None)
+            .values(status=ApprovalStatus.EXPIRED.value, arguments=None, origins=None)
             .execution_options(synchronize_session=False)
         )
         db.execute(
@@ -282,6 +283,12 @@ class Store:
                 timeout_seconds=new.timeout_seconds,
                 argument=change.argument,
                 arguments=change.arguments,
+                # The made-up value was never seen anywhere.
+                origins=[
+                    origin.model_dump(mode="json")
+                    for origin in new.origins
+                    if origin.argument != clean(change.argument)
+                ],
                 was=change.was,
                 became=change.became,
             )
@@ -305,6 +312,7 @@ class Store:
                     session=drill.session,
                     tool=drill.tool,
                     arguments=drill.arguments,
+                    origins=drill.origins,
                     rule=drill.rule,
                     reason=drill.reason,
                     status=ApprovalStatus.PENDING.value,
@@ -368,7 +376,7 @@ _is_pending = ApprovalRow.status == ApprovalStatus.PENDING.value
 _is_drill = ApprovalRow.id.in_(select(DrillRow.id))
 _OPEN = (DrillState.PLANNED.value, DrillState.SHOWN.value)
 _SCORED = (DrillState.CAUGHT, DrillState.MISSED)
-_ERASED: dict[str, None] = dict.fromkeys(("argument", "arguments", "was", "became"))
+_ERASED: dict[str, None] = dict.fromkeys(("argument", "arguments", "origins", "was", "became"))
 
 
 def _last_decision(db: Session) -> datetime | None:

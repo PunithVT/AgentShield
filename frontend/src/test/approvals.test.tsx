@@ -34,6 +34,26 @@ function press(tool: string, name: string): void {
   fireEvent.click(within(request(tool)).getByRole("button", { name }));
 }
 
+test("Shows where values came from, untrusted content first", async () => {
+  const origin = { argument: "body", value: "C-1001", kind: "result", untrusted: false } as const;
+  server.approvals = [
+    approval("a", {
+      origins: [
+        { ...origin, tool: "read_customer" },
+        { ...origin, argument: "to", value: "eve@evil.com", tool: "read_page", untrusted: true },
+      ],
+    }),
+    approval("b", { origins: null }),
+  ];
+  await open();
+  const items = within(request("tool_a")).getAllByRole("listitem");
+  expect(items.map((item) => item.textContent)).toEqual([
+    "eve@evil.com in to came from untrusted content: what read_page returned. Check that it is the right one.",
+    "C-1001 in body came from what read_customer returned.",
+  ]);
+  expect(within(request("tool_b")).queryByRole("list")).not.toBeInTheDocument();
+});
+
 test.each([
   ["Approve", "approve", "Approved"],
   ["Deny", "deny", "Denied"],
