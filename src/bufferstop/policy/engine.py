@@ -7,7 +7,7 @@ from bufferstop.detectors import Category, find_in_value
 from bufferstop.detectors.entropy import has_random_text
 from bufferstop.detectors.scan import SECRET_KINDS
 from bufferstop.models import Action, Decision, Label, ToolCall
-from bufferstop.policy.schema import InjectionRule, Policy, ResultAction, ToolRule
+from bufferstop.policy.schema import ChainRule, InjectionRule, Policy, ResultAction, ToolRule
 
 
 class PolicyEngine:
@@ -21,7 +21,8 @@ class PolicyEngine:
         self._policy = policy
         self._seen: set[Label] = set()
         self._blocked: dict[str, Decision] = {}
-        self._chain_steps_done = [0] * len(policy.chains)
+        self._chains = [_ChainProgress(chain) for chain in policy.chains]
+        self._flagged_descriptions: set[str] = set()
 
     @property
     def seen(self) -> frozenset[Label]:
@@ -68,6 +69,7 @@ class PolicyEngine:
             for finding in (
                 self._check_sensitive_arguments(rule, call),
                 self._check_random_text(rule, call),
+                self._check_destructive(rule),
                 *self._check_chains(rule, call),
             )
             if finding is not None
@@ -100,29 +102,62 @@ class PolicyEngine:
             )
         return Decision(action=Action.ALLOW, rule="tool_allowed", reason="Allowed by the policy.")
 
-    def record(self, call: ToolCall) -> None:
+    def record(self, call: ToolCall) -> frozenset[str]:
         """Remember the labels of a call that is about to run.
 
-        Call this before forwarding, so a parallel call cannot slip through.
+        Call this before forwarding, so a parallel call cannot slip through. Returns the chains
+        that are settled for this call, which `completed_since` needs.
         """
         rule = self._policy.tools.get(call.name)
-        if rule is not None:
-            self._seen |= rule.labels & {Label.UNTRUSTED, Label.PRIVATE}
-            for index, chain in enumerate(self._policy.chains):
-                done = self._chain_steps_done[index]
-                # The last step is never marked as done, so the chain keeps applying.
-                if done < len(chain.steps) - 1 and chain.steps[done].matches(
-                    call.name, rule.labels
-                ):
-                    self._chain_steps_done[index] += 1
+        if rule is None:
+            return frozenset()
+        self._seen |= rule.labels & {Label.UNTRUSTED, Label.PRIVATE}
+        settled = set()
+        for chain in self._chains:
+            # A call that was an earlier step cannot be the last one too. A chain that was
+            # already complete was part of the decision, so a person may have approved it.
+            counted = chain.advance(call.name, rule.labels)
+            if counted or chain.would_complete(call.name, rule.labels):
+                settled.add(chain.rule.name)
+        return frozenset(settled)
 
-    def record_private(self) -> None:
-        """Remember that a result held private data, whatever its tool's labels say."""
-        self._seen.add(Label.PRIVATE)
+    def completed_since(self, call: ToolCall, settled: frozenset[str]) -> Decision | None:
+        """Deny a recorded call if other calls have meanwhile made it the end of a chain."""
+        rule = self._policy.tools[call.name]
+        for chain in self._chains:
+            if chain.rule.name not in settled and chain.would_complete(call.name, rule.labels):
+                return Decision(
+                    action=Action.DENY,
+                    rule=f"chain:{chain.rule.name}",
+                    reason=(
+                        "Another call ran first, so this call would now complete the restricted "
+                        f"chain '{chain.rule.name}'."
+                    ),
+                )
+        return None
 
-    def record_untrusted(self) -> None:
+    def record_private(self, tool: str | None = None) -> None:
+        """Remember that a result of the tool held private data, whatever its labels say."""
+        self._record_detected(Label.PRIVATE, tool)
+
+    def record_untrusted(self, tool: str | None = None) -> None:
         """Remember that the agent saw text that looks like an attack."""
+        self._record_detected(Label.UNTRUSTED, tool)
+
+    def record_untrusted_description(self, tool: str) -> None:
+        """Like `record_untrusted`, but listing the same tool again is not a new chain step."""
         self._seen.add(Label.UNTRUSTED)
+        if tool not in self._flagged_descriptions:
+            self._flagged_descriptions.add(tool)
+            self._record_detected(Label.UNTRUSTED, None)
+
+    def _record_detected(self, label: Label, tool: str | None) -> None:
+        self._seen.add(label)
+        rule = self._policy.tools.get(tool) if tool is not None else None
+        if rule is not None and label in rule.labels:
+            return  # The call itself already counted for this label.
+        for chain in self._chains:
+            chain.advance(None, frozenset({label}))
 
     @property
     def injection(self) -> InjectionRule:
@@ -185,15 +220,32 @@ class PolicyEngine:
             ),
         )
 
+    def _check_destructive(self, rule: ToolRule) -> Decision | None:
+        action = self._policy.destructive.after_untrusted
+        if (
+            action is Action.ALLOW
+            or Label.DESTRUCTIVE not in rule.labels
+            or Label.UNTRUSTED not in self._seen
+        ):
+            return None
+        return Decision(
+            action=action,
+            rule="destructive_after_untrusted",
+            reason=(
+                "This session has handled untrusted content, which may have asked for this "
+                "destructive call."
+            ),
+        )
+
     def _check_chains(self, rule: ToolRule, call: ToolCall) -> list[Decision]:
         return [
             Decision(
-                action=chain.action,
-                rule=f"chain:{chain.name}",
-                reason=f"This call would complete the restricted chain '{chain.name}'.",
+                action=chain.rule.action,
+                rule=f"chain:{chain.rule.name}",
+                reason=f"This call would complete the restricted chain '{chain.rule.name}'.",
             )
-            for chain, done in zip(self._policy.chains, self._chain_steps_done, strict=True)
-            if done == len(chain.steps) - 1 and chain.steps[-1].matches(call.name, rule.labels)
+            for chain in self._chains
+            if chain.would_complete(call.name, rule.labels)
         ]
 
     def _has_private_data(self, labels: frozenset[Label]) -> bool:
@@ -207,6 +259,29 @@ class PolicyEngine:
             and Label.UNTRUSTED in self._seen
             and self._has_private_data(labels)
         )
+
+
+class _ChainProgress:
+    """How far one session has come in a chain. The last step is never marked as done."""
+
+    def __init__(self, rule: ChainRule) -> None:
+        self.rule = rule
+        self._step = 0
+        self._count = 0
+
+    def would_complete(self, tool: str, labels: frozenset[Label]) -> bool:
+        last = len(self.rule.steps) - 1
+        return self._step == last and self.rule.steps[last].matches(tool, labels)
+
+    def advance(self, tool: str | None, labels: frozenset[Label]) -> bool:
+        """Count the call if it is the next step, and return whether it was."""
+        step = self.rule.steps[self._step]
+        if self._step == len(self.rule.steps) - 1 or not step.matches(tool, labels):
+            return False
+        self._count += 1
+        if self._count == step.times:
+            self._step, self._count = self._step + 1, 0
+        return True
 
 
 def _matches(pattern: str, value: Any) -> bool:

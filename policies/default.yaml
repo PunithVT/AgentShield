@@ -4,6 +4,7 @@
 # labels:    untrusted = returns content an attacker may have written
 #            private   = returns sensitive data
 #            external  = can send data out
+#            destructive = changes or deletes something, or runs code
 # arguments: regular expressions that must match the whole value
 # accepts:   secrets | personal_data, for a tool that is meant to receive them
 version: 1
@@ -13,14 +14,19 @@ version: 1
 data_flow:
   action: deny
 
+# Used when a destructive tool is called after untrusted content was seen.
+# after_untrusted: allow | deny | require_approval
+destructive:
+  after_untrusted: require_approval
+
 # Restrict a call once other calls have run before it, in this order. A step names
-# tools or a label. For example, to ask a person before a refund that follows a
+# tools or a label. For example, to ask a person before an email that follows a
 # customer lookup:
 # chains:
-#   - name: refund-after-lookup
+#   - name: email-after-lookup
 #     steps:
 #       - tools: [read_customer]
-#       - tools: [issue_refund]
+#       - tools: [send_email]
 #     action: require_approval   # or deny, the default
 
 # What to do when sensitive data is recognised. This is a best effort: it finds
@@ -66,5 +72,6 @@ tools:
     labels: [external]
   issue_refund:
     action: require_approval
+    labels: [destructive]
   delete_customer:
     action: deny

@@ -51,13 +51,28 @@ class DataFlowRule(BaseModel):
     action: Literal[Action.DENY, Action.REQUIRE_APPROVAL] = Action.DENY
 
 
+class DestructiveRule(BaseModel):
+    """Applies when a destructive tool is used after untrusted content was seen.
+
+    A hidden instruction can then do damage without sending any data out.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    after_untrusted: Action = Action.REQUIRE_APPROVAL
+
+
 class ChainStep(BaseModel):
-    """One call in a chain: any of these tools, or any tool with this label."""
+    """Calls in a chain: any of these tools, or any tool with this label.
+
+    Untrusted or private content that is detected in a result also counts for the label.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     tools: frozenset[str] = frozenset()
     label: Label | None = None
+    times: int = Field(default=1, strict=True, ge=1, le=10_000)
 
     @model_validator(mode="after")
     def _must_match_something(self) -> Self:
@@ -65,7 +80,7 @@ class ChainStep(BaseModel):
             raise ValueError("a step needs either tools or a label")
         return self
 
-    def matches(self, tool: str, labels: frozenset[Label]) -> bool:
+    def matches(self, tool: str | None, labels: frozenset[Label]) -> bool:
         return tool in self.tools or self.label in labels
 
 
@@ -80,6 +95,12 @@ class ChainRule(BaseModel):
     name: str = Field(pattern=r"^[a-z0-9_-]{1,50}$")
     steps: tuple[ChainStep, ...] = Field(min_length=2)
     action: Literal[Action.DENY, Action.REQUIRE_APPROVAL] = Action.DENY
+
+    @model_validator(mode="after")
+    def _last_step_is_one_call(self) -> Self:
+        if self.steps[-1].times != 1:
+            raise ValueError("times cannot be set on the last step, which is the restricted call")
+        return self
 
 
 class ResultAction(StrEnum):
@@ -160,6 +181,7 @@ class Policy(BaseModel):
     version: Literal[1]
     data_flow: DataFlowRule = Field(default_factory=DataFlowRule)
     detection: DetectionRule = Field(default_factory=DetectionRule)
+    destructive: DestructiveRule = Field(default_factory=DestructiveRule)
     chains: tuple[ChainRule, ...] = ()
     tools: dict[str, ToolRule]
 
@@ -168,8 +190,24 @@ class Policy(BaseModel):
         names = [chain.name for chain in self.chains]
         if len(set(names)) != len(names):
             raise ValueError("two chains have the same name")
+        # An ordinary tool's result can also get these labels, when something is detected in it.
+        detected = set()
+        if self.detection.injection != InjectionRule(
+            in_results=InjectionAction.ALLOW, in_tool_descriptions=InjectionAction.ALLOW
+        ):
+            detected.add(Label.UNTRUSTED)
+        if ResultAction.MARK_PRIVATE in (
+            self.detection.secrets.in_results,
+            self.detection.personal_data.in_results,
+        ):
+            detected.add(Label.PRIVATE)
+        labels = {label for tool in self.tools.values() for label in tool.labels}
         for chain in self.chains:
-            for step in chain.steps:
+            for index, step in enumerate(chain.steps):
+                is_last = index == len(chain.steps) - 1
+                possible = labels if is_last else labels | detected
+                if step.label is not None and step.label not in possible:
+                    raise ValueError(f"chain {chain.name}: no tool has the label {step.label}")
                 # A misspelled tool would silently switch the chain off.
                 if unknown := step.tools - set(self.tools):
                     listed = ", ".join(sorted(unknown))

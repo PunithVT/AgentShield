@@ -51,6 +51,7 @@ def play(
     result: CallToolResult,
     scenario: Callable[[Client, Log, list[str]], Awaitable[None]],
     listed: list[Tool] | None = None,
+    chains: list[dict[str, Any]] | None = None,
     **detection: Any,
 ) -> None:
     ran: list[str] = []
@@ -64,7 +65,9 @@ def play(
 
     async def go() -> None:
         log = Log()
-        policy = Policy.model_validate({"version": 1, "tools": TOOLS, "detection": detection})
+        policy = Policy.model_validate(
+            {"version": 1, "tools": TOOLS, "detection": detection, "chains": chains or []}
+        )
         tools: Server[Any] = Server("tools", on_list_tools=list_tools, on_call_tool=call_tool)
         async with Client(tools) as upstream:
             async with Client(create_proxy(upstream, PolicyEngine(policy), log)) as agent:
@@ -177,6 +180,17 @@ def test_injection_makes_the_session_untrusted_without_a_label() -> None:
         assert "customer list" not in log.text
 
     play(text(f"{ATTACK} {CARD}"), scenario)
+
+
+@pytest.mark.parametrize(("label", "found"), [("untrusted", ATTACK), ("private", CARD)])
+def test_detected_content_is_a_chain_step(label: str, found: str) -> None:
+    async def scenario(agent: Client, log: Log, ran: list[str]) -> None:
+        assert not (await agent.call_tool("login", {})).is_error
+        assert (await agent.call_tool("login", {})).is_error
+        assert log.events[-1] == ("deny", "chain:c") and ran == ["login"]
+
+    chain = {"name": "c", "steps": [{"label": label}, {"tools": ["login"]}]}
+    play(text(found), scenario, chains=[chain])
 
 
 def test_injection_is_found_in_structured_results_and_reported_with_secrets() -> None:

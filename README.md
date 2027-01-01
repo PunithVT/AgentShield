@@ -87,8 +87,9 @@ uv run bufferstop --policy policy.yaml --sandbox --allow-read ~/notes --allow-wr
   folder, for example in a virtual environment, share that folder with `--allow-read` too.
   If `uv` installed Python, also share `~/.local/share/uv`.
 - `--allow-network` turns the network on, including services on this machine.
-- `--allow-write` must not include the policy, the tool lock, the stop file or the audit log. A
-  folder inside a writable one cannot be shared separately. The server can leave links in a
+- `--allow-write` must not include the policy, the tool lock, the stop file, the audit log
+  or the Python that runs Bufferstop. A folder inside a writable one cannot be shared separately,
+  and neither can a path that leads through a link in a writable one. The server can leave links in a
   writable folder, so do not share paths inside it in a later run either.
 - If the sandbox cannot start, the server does not start either.
 - It protects against the tool server, not the agent. It shares the Linux kernel, so it is weaker
@@ -136,6 +137,13 @@ depend on detecting the injection.
 - Without `--api-url`, `require_approval` simply blocks the call.
 - An approver can still be fooled by a request that looks reasonable.
 
+## Destructive calls
+
+Label tools that change or delete something, or run code, as `destructive`. Once a session has seen
+untrusted content, these calls need a person's approval, because a hidden instruction can do damage
+without sending any data out. Without `--api-url` they are blocked. Set `destructive.after_untrusted`
+to `deny` or `allow` to change this.
+
 ## Tool call chains
 
 Some calls are only dangerous in a certain order. A chain restricts the last step once the earlier
@@ -151,7 +159,20 @@ chains:
     action: require_approval   # or deny, the default
 ```
 
-Each call counts as one step at most. A chain that names a tool missing from the policy is an error.
+Add `times` to a step that must happen more than once. This stops an agent that copies customer
+records one by one, after 20 of them:
+
+```yaml
+  - name: bulk-lookup
+    steps:
+      - tools: [read_customer]
+        times: 20
+      - tools: [read_customer]
+```
+
+A `label: untrusted` or `label: private` step also counts content that Bufferstop detects in a result.
+The session never forgets a step. A chain is an error if it names a tool missing from the policy, or
+a label that nothing in the policy can give.
 
 ## Secrets and personal data
 

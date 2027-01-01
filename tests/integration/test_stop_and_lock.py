@@ -74,13 +74,15 @@ class World:
         return (await self.agent.call_tool(name, {})).content[0].text
 
 
-def play(scenario: Callable[[World], Awaitable[None]], **options: Any) -> None:
+def play(
+    scenario: Callable[[World], Awaitable[None]], policy: dict[str, Any] = POLICY, **options: Any
+) -> None:
     async def go() -> None:
         world = World()
         tools: Server[Any] = Server(
             "tools", on_list_tools=world.list_tools, on_call_tool=world.call_tool
         )
-        engine = PolicyEngine(Policy.model_validate(POLICY))
+        engine = PolicyEngine(Policy.model_validate(policy))
         async with Client(tools) as client:
             upstream = options.pop("connect", lambda client: client)(client)
             async with Client(create_proxy(upstream, engine, world, **options)) as agent:
@@ -158,6 +160,27 @@ def test_stop_during_the_log_write_still_counts() -> None:
         ]
 
     play(scenario, switches=[switch])
+
+
+def test_chain_completed_during_the_log_write_still_counts() -> None:
+    """The agent sends the last step first and the earlier step while that is being logged."""
+    chain = {"name": "c", "steps": [{"tools": ["read"]}, {"tools": ["write"]}]}
+
+    async def scenario(world: World) -> None:
+        async def meanwhile() -> None:
+            world.during_write = None
+            assert await world.call("read") == "ok"
+
+        world.during_write = meanwhile
+        assert "restricted chain 'c'" in await world.call("write")
+        assert world.ran == ["read"]
+        assert world.events == [
+            ("write", "allow", "tool_allowed"),
+            ("read", "allow", "tool_allowed"),
+            ("write", "deny", "chain:c"),
+        ]
+
+    play(scenario, policy=POLICY | {"chains": [chain]})
 
 
 def test_tool_that_changes_during_the_log_write_does_not_run() -> None:

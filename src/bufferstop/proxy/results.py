@@ -11,7 +11,7 @@ from bufferstop.policy import InjectionAction, PolicyEngine, ResultAction
 
 
 def check_result(
-    result: CallToolResult, engine: PolicyEngine
+    tool: str, result: CallToolResult, engine: PolicyEngine
 ) -> tuple[CallToolResult, Decision | None]:
     """Return the result to pass on, and a decision to log if anything was found.
 
@@ -26,7 +26,7 @@ def check_result(
 
     injection = find_injection_in_value(data) if look_for_injection else frozenset()
     if injection:
-        engine.record_untrusted()
+        engine.record_untrusted(tool)
         if engine.injection.in_results is InjectionAction.DENY:
             reason = (
                 "The tool ran, but its result was withheld. It seems to contain instructions "
@@ -43,7 +43,7 @@ def check_result(
     private = find_in_value(data, checks.get(ResultAction.MARK_PRIVATE, frozenset()))
     rule, reasons = "", []
     if private:
-        engine.record_private()
+        engine.record_private(tool)
         rule = "sensitive_result"
         reasons.append(
             f"The session now counts as private. The result contained: {_names(private)}."
@@ -76,7 +76,7 @@ def check_description(tool: Tool, engine: PolicyEngine) -> Decision | None:
     found = find_injection_in_value(data) - {"tool_request"}
     if not found:
         return None
-    engine.record_untrusted()
+    engine.record_untrusted_description(tool.name)
     reason = (
         "The session now counts as untrusted. The tool's description seems to contain "
         f"instructions for the agent: {_names(found)}."

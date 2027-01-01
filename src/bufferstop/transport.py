@@ -104,10 +104,24 @@ def check_sandbox(args: argparse.Namespace, audit_log: Path | None) -> None:
         return
     sandbox = _sandbox(args)
     sandbox.wrap(args.command)
-    own = (args.policy, args.tools_lock, args.stop_file, audit_log, Path(sys.prefix))
-    for path in (*own, Path(__file__).parent):
+    package = Path(__file__).parent
+    library = Path(os.__file__).parent
+    own = (args.policy, args.tools_lock, args.stop_file, audit_log, package, library)
+    python = (sys.prefix, sys.base_prefix, sys.base_exec_prefix, sys.executable)
+    for path in (*own, *map(Path, python)):
         if path is not None and sandbox.can_change(path):
             raise ConfigError(f"--allow-write must not include {path}, which protects the gateway")
+    # The gateway runs the code in these folders. Without a virtual environment the prefix can
+    # be /usr, which also holds ordinary data.
+    code = [package.parent, library]
+    if sys.prefix != sys.base_prefix:
+        code.append(Path(sys.prefix))
+    for folder in args.allow_write:
+        for path in code:
+            if Sandbox(write=(path,)).can_change(folder):
+                raise ConfigError(
+                    f"--allow-write must not be inside {path}, which the gateway runs"
+                )
 
 
 @contextmanager

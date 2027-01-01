@@ -90,3 +90,115 @@ def test_denied_calls_do_not_count_and_the_strictest_rule_wins() -> None:
 def test_mistakes_are_refused(chains: list[dict[str, Any]]) -> None:
     with pytest.raises(ValueError):
         make_policy(*chains)
+
+
+def test_repeated_calls_can_be_limited() -> None:
+    bulk = {"name": "bulk", "steps": [{"tools": ["users"], "times": 3}, {"tools": ["users"]}]}
+    rules = run(PolicyEngine(make_policy(bulk)), "users", "web", "users", "users", "users", "users")
+    assert rules == ["tool_allowed"] * 4 + ["chain:bulk"] * 2
+
+
+def test_detected_content_counts_as_a_labelled_step() -> None:
+    engine = PolicyEngine(make_policy({"name": "c", "steps": STEPS}))
+    assert run(engine, "settings", "change") == ["tool_allowed"] * 2
+    engine.record_private()
+    assert run(engine, "users", "change") == ["tool_allowed"] * 2
+    engine.record_untrusted()
+    assert run(engine, "users", "change") == ["tool_allowed", "chain:c"]
+
+
+@pytest.mark.parametrize("times", [0, -1, "2", 1.5, True])
+def test_bad_repeat_counts_are_refused(times: Any) -> None:
+    with pytest.raises(ValueError):
+        make_policy({"name": "c", "steps": [{"tools": ["users"], "times": times}, STEPS[2]]})
+
+
+def test_repeat_count_on_the_last_step_is_refused() -> None:
+    with pytest.raises(ValueError, match="last step"):
+        make_policy({"name": "c", "steps": [STEPS[1], {"tools": ["change"], "times": 2}]})
+
+
+def destructive(**policy: Any) -> PolicyEngine:
+    tools = {
+        "web": {"action": "allow", "labels": ["untrusted"]},
+        "delete": {"action": "allow", "labels": ["destructive"]},
+        "refund": {"action": "require_approval", "labels": ["destructive"]},
+    }
+    return PolicyEngine(Policy.model_validate({"version": 1, "tools": tools, **policy}))
+
+
+@pytest.mark.parametrize("how", ["label", "detected"])
+def test_destructive_call_after_untrusted_content_needs_a_person(how: str) -> None:
+    engine = destructive()
+    assert engine.evaluate(ToolCall(name="delete")).action is Action.ALLOW
+    asked = engine.evaluate(ToolCall(name="refund"))
+    if how == "label":
+        engine.record(ToolCall(name="web"))
+    else:
+        engine.record_untrusted()
+    decision = engine.evaluate(ToolCall(name="delete"))
+    assert decision.action is Action.REQUIRE_APPROVAL
+    assert decision.rule == "destructive_after_untrusted"
+    # The person who was asked before must be told about the new risk.
+    assert engine.evaluate(ToolCall(name="refund")) != asked
+
+
+@pytest.mark.parametrize("action", ["allow", "deny"])
+def test_destructive_rule_can_be_changed(action: str) -> None:
+    engine = destructive(destructive={"after_untrusted": action})
+    engine.record(ToolCall(name="web"))
+    assert engine.evaluate(ToolCall(name="delete")).action == action
+    expected = "deny" if action == "deny" else "require_approval"
+    assert engine.evaluate(ToolCall(name="refund")).action == expected
+
+
+def test_detection_does_not_count_a_labelled_call_twice() -> None:
+    steps = [{"label": "untrusted", "times": 2}, {"tools": ["change"]}]
+    engine = PolicyEngine(make_policy({"name": "c", "steps": steps}))
+    run(engine, "web")
+    engine.record_untrusted("web")
+    assert run(engine, "change") == ["tool_allowed"]
+    engine.record_untrusted("users")
+    assert run(engine, "change") == ["chain:c"]
+
+
+def test_listing_a_poisoned_tool_again_is_not_a_new_step() -> None:
+    steps = [{"label": "untrusted", "times": 2}, {"tools": ["change"]}]
+    engine = PolicyEngine(make_policy({"name": "c", "steps": steps}))
+    for _ in range(3):
+        engine.record_untrusted_description("users")
+    assert run(engine, "change") == ["tool_allowed"]
+    engine.record_untrusted_description("web")
+    assert run(engine, "change") == ["chain:c"]
+
+
+def test_label_that_nothing_can_give_is_refused() -> None:
+    first = {"name": "c", "steps": [{"label": "private"}, {"tools": ["change"]}]}
+    make_policy(first)  # Personal data can be detected in a result.
+    off = {"personal_data": {"in_results": "allow"}}
+    with pytest.raises(ValueError, match="no tool has the label private"):
+        make_policy(first, detection=off)
+    last = {"name": "c", "steps": [{"tools": ["users"]}, {"label": "private"}]}
+    with pytest.raises(ValueError, match="no tool has the label private"):
+        make_policy(last)
+
+
+def test_chain_completed_while_a_call_was_waiting() -> None:
+    change, users = ToolCall(name="change"), ToolCall(name="users")
+    engine = PolicyEngine(make_policy({"name": "c", "steps": STEPS[1:]}))
+    settled = engine.record(change)
+    assert engine.completed_since(change, settled) is None
+    engine.record(users)
+    late = engine.completed_since(change, settled)
+    assert late is not None and (late.action, late.rule) == (Action.DENY, "chain:c")
+    # Known when it was decided, so a person approved it.
+    assert engine.completed_since(change, engine.record(change)) is None
+
+
+def test_parallel_calls_that_are_earlier_steps_all_run() -> None:
+    users = ToolCall(name="users")
+    bulk = {"name": "bulk", "steps": [{"tools": ["users"], "times": 3}, {"tools": ["users"]}]}
+    engine = PolicyEngine(make_policy(bulk))
+    settled = [engine.record(users) for _ in range(3)]
+    assert [engine.completed_since(users, each) for each in settled] == [None] * 3
+    assert engine.evaluate(users).rule == "chain:bulk"

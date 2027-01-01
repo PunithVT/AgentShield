@@ -1,5 +1,6 @@
 """The sandbox, with a tool server that tries to get out."""
 
+import argparse
 import asyncio
 import json
 import os
@@ -16,6 +17,7 @@ from mcp import Client, StdioServerParameters
 
 from bufferstop.sandbox import Sandbox
 from bufferstop.tokens import ConfigError
+from bufferstop.transport import check_sandbox
 
 
 def python_folders() -> list[str]:
@@ -204,6 +206,61 @@ def test_folder_inside_a_writable_one_is_refused(
     inner.symlink_to("../..")
     with pytest.raises(ConfigError, match="writable"):
         Sandbox(read=(inner,), write=(outer,)).wrap(["server"])
+
+
+def test_link_that_the_server_can_change_is_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Neither the path nor the place it leads to is writable, but a link in between is."""
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/bwrap")
+    project, release, other = (tmp_path / name for name in ("project", "release", "other"))
+    for folder in (project, release, other):
+        folder.mkdir()
+    (project / "latest").symlink_to("../release")
+    current = tmp_path / "current"
+    for target in ("project/latest", project / "latest", "other/../project/latest"):
+        current.unlink(missing_ok=True)
+        current.symlink_to(target)
+        for sandbox in (
+            Sandbox(read=(current,), write=(project,)),
+            Sandbox(write=(project, current)),
+        ):
+            with pytest.raises(ConfigError, match="writable"):
+                sandbox.wrap(["server"])
+        assert Sandbox(write=(project,)).can_change(current / "policy.yaml")
+    monkeypatch.chdir(tmp_path)
+    assert Sandbox(write=(project,)).can_change(Path("current/policy.yaml"))
+    assert not Sandbox(write=(other,)).can_change(current / "policy.yaml")
+    Sandbox(read=(current,), write=(other,)).wrap(["server"])
+    current.unlink()
+    current.symlink_to("current")
+    with pytest.raises(ConfigError, match="too many links"):
+        Sandbox(write=(project,)).can_change(current)
+
+
+def test_server_must_not_be_able_to_change_python(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/bwrap")
+    python, library = tmp_path / "share" / "python", tmp_path / "lib" / "python3"
+    for folder in (python, library / "json", tmp_path / "data"):
+        folder.mkdir(parents=True)
+
+    def check(folder: Path) -> None:
+        args = argparse.Namespace(
+            sandbox=True, allow_read=[], allow_write=[folder], allow_network=False, command=["cmd"]
+        )
+        args.policy, args.tools_lock, args.stop_file = tmp_path / "policy.yaml", None, None
+        check_sandbox(args, None)
+
+    with pytest.raises(ConfigError, match="inside"):
+        check(Path(json.__file__).parent)
+    monkeypatch.setattr(sys, "base_prefix", str(python))
+    monkeypatch.setattr(os, "__file__", str(library / "os.py"))
+    check(tmp_path / "data")
+    for folder in (tmp_path / "share", python, tmp_path / "lib", library / "json"):
+        with pytest.raises(ConfigError, match="must not"):
+            check(folder)
 
 
 def test_sandbox_is_required_once_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:

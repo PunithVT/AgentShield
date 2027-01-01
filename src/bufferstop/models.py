@@ -13,11 +13,12 @@ class Action(StrEnum):
 
 
 class Label(StrEnum):
-    """What a tool does with data. Labels drive the data-flow rule."""
+    """What a tool does. Labels drive the data-flow and destructive-call rules."""
 
     UNTRUSTED = "untrusted"  # Returns content an attacker may have written.
     PRIVATE = "private"  # Returns sensitive data.
     EXTERNAL = "external"  # Can send data outside the trust boundary.
+    DESTRUCTIVE = "destructive"  # Changes or deletes something, or runs code.
 
 
 class ToolCall(BaseModel):

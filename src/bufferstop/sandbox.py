@@ -5,6 +5,7 @@ Uses bubblewrap, so it needs Linux but no Docker, root access or background serv
 
 import os
 import shutil
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,6 +22,7 @@ _SETTINGS = (
     "/etc/ssl/certs",
     "/etc/ssl/openssl.cnf",
 )
+_MAX_LINKS = 40  # As in the Linux kernel.
 _NETWORK_SETTINGS = ("/etc/hosts", "/etc/nsswitch.conf", "/etc/resolv.conf")
 
 
@@ -64,12 +66,46 @@ class Sandbox:
 
 
 def _contains(folder: Path, path: Path, strictly: bool = False) -> bool:
-    """Compare both as written and with links followed, because either can be misleading."""
+    """Whether the path is in the folder, or is reached through a link that is.
+
+    Whoever can change such a link decides where the path leads.
+    """
     for resolve in (os.path.abspath, os.path.realpath):
         parent, child = resolve(folder), resolve(path)
         if child.startswith(parent.rstrip("/") + "/") or (child == parent and not strictly):
             return True
-    return False
+    parent = os.path.realpath(folder)
+    return any(
+        place.startswith(parent.rstrip("/") + "/")
+        # bwrap gets the path without "..", but the gateway opens it as written.
+        for start in (os.path.abspath(path), os.path.join(os.getcwd(), path))
+        for place in _places(start)
+    )
+
+
+def _places(path: str) -> Iterator[str]:
+    """Every file, folder and link that is passed on the way to an absolute path."""
+    current, links = "/", 0
+    parts = path.split("/")[::-1]  # The next one is last.
+    while parts:
+        part = parts.pop()
+        if part in ("", "."):
+            continue
+        if part == "..":
+            current = os.path.dirname(current)
+            continue
+        place = os.path.join(current, part)
+        yield place
+        if not os.path.islink(place):
+            current = place
+            continue
+        links += 1
+        if links > _MAX_LINKS:
+            raise ConfigError(f"{path} leads through too many links")
+        target = os.readlink(place)
+        if target.startswith("/"):
+            current = "/"
+        parts += target.split("/")[::-1]
 
 
 def _checked(path: Path) -> str:
