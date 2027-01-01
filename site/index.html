@@ -3,12 +3,35 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bufferstop: a security gateway for AI agents</title>
-<meta name="description" content="Bufferstop sits between AI agents and their tools. It does not rely on spotting every attack. It blocks the dangerous action itself.">
+<title>Bufferstop: open-source MCP security gateway for AI agents</title>
+<meta name="description" content="An open-source, self-hosted gateway between AI agents and their MCP tools. It blocks data theft by prompt injection, even when the attack is not detected.">
+<link rel="canonical" href="https://punithvt.github.io/bufferstop/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Bufferstop">
+<meta property="og:title" content="Bufferstop: open-source MCP security gateway for AI agents">
+<meta property="og:description" content="An open-source, self-hosted gateway between AI agents and their MCP tools. It blocks data theft by prompt injection, even when the attack is not detected.">
+<meta property="og:url" content="https://punithvt.github.io/bufferstop/">
+<meta property="og:image" content="https://punithvt.github.io/bufferstop/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Bufferstop: assume the prompt injection works. Stop the damage anyway.">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/overpass-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <script src="panel.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Bufferstop",
+  "description": "An open-source, self-hosted gateway between AI agents and their MCP tools. It blocks data theft by prompt injection, even when the attack is not detected.",
+  "url": "https://punithvt.github.io/bufferstop/",
+  "codeRepository": "https://github.com/PunithVT/bufferstop",
+  "programmingLanguage": "Python",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0"
+}
+</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -17,6 +40,7 @@
   <nav aria-label="Main">
     <a href="#how">How it works</a>
     <a href="#results">Results</a>
+    <a href="#guides">Guides</a>
     <a href="https://github.com/PunithVT/bufferstop">GitHub</a>
   </nav>
 </header>
@@ -26,7 +50,7 @@
   <div class="wrap hero-grid">
     <div class="pitch">
       <h1>Assume the prompt injection works. Stop the damage anyway.</h1>
-      <p class="lead">Bufferstop sits between AI agents and their tools. It does not rely on spotting every attack. It blocks the dangerous action itself.</p>
+      <p class="lead">Bufferstop is an open-source security gateway between AI agents and their MCP tools. It does not rely on spotting every attack. It blocks the dangerous action itself.</p>
       <p class="actions">
         <a class="button" href="#try">Run the demo</a>
         <a href="https://github.com/PunithVT/bufferstop">Read the source</a>
@@ -124,6 +148,14 @@ cd bufferstop
 uv sync
 uv run python examples/poisoned_document.py</code></pre>
   </div>
+</section>
+
+<section class="wrap guides" id="guides">
+  <h2>Guides</h2>
+  <ul>
+    <li><h3><a href="lethal-trifecta.html">Stop the lethal trifecta in MCP agents</a></h3><p>Why private data, untrusted content and a way out are dangerous together, and how to break the combination with a rule.</p></li>
+    <li><h3><a href="secure-mcp-server.html">Put a security gateway in front of an MCP server</a></h3><p>Label the tools, write the policy and connect your agent, step by step.</p></li>
+  </ul>
 </section>
 </main>
 

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How to put a security gateway in front of an MCP server</title>
+<meta name="description" content="Step by step: label your MCP tools, write a YAML policy, connect your agent through the open-source Bufferstop gateway, and check that a risky call is blocked.">
+<link rel="canonical" href="https://punithvt.github.io/bufferstop/secure-mcp-server.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Bufferstop">
+<meta property="og:title" content="How to put a security gateway in front of an MCP server">
+<meta property="og:description" content="Step by step: label your MCP tools, write a YAML policy, connect your agent through the open-source Bufferstop gateway, and check that a risky call is blocked.">
+<meta property="og:url" content="https://punithvt.github.io/bufferstop/secure-mcp-server.html">
+<meta property="og:image" content="https://punithvt.github.io/bufferstop/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Bufferstop: assume the prompt injection works. Stop the damage anyway.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/overpass-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top wrap">
+  <a class="name" href="./"><img src="icon.svg" alt="" width="28" height="28">Bufferstop</a>
+  <nav aria-label="Main">
+    <a href="./#how">How it works</a>
+    <a href="./#guides">Guides</a>
+    <a href="https://github.com/PunithVT/bufferstop">GitHub</a>
+  </nav>
+</header>
+
+<main id="main" class="wrap article">
+<h1>How to put a security gateway in front of an MCP server</h1>
+<p class="lead">An MCP security gateway sits between an agent and a tool server, and checks every call against your policy. This guide sets one up with Bufferstop. The tool server itself does not change.</p>
+
+<h2>1. Install it</h2>
+<p>You need git, Python 3.12 and <a href="https://docs.astral.sh/uv/">uv</a>.</p>
+<pre tabindex="0" aria-label="Commands to install Bufferstop"><code>git clone https://github.com/PunithVT/bufferstop.git
+cd bufferstop
+uv sync</code></pre>
+
+<h2>2. Label your tools</h2>
+<p>List every tool the agent may use in a file called <code>policy.yaml</code>. Tools you leave out are blocked. For each one, ask what it can do:</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Tool labels">
+<table>
+  <thead><tr><th scope="col">Label</th><th scope="col">Use it when the tool</th></tr></thead>
+  <tbody>
+    <tr><td><code>untrusted</code></td><td>Returns content an attacker may have written</td></tr>
+    <tr><td><code>private</code></td><td>Returns sensitive data</td></tr>
+    <tr><td><code>external</code></td><td>Can send data out</td></tr>
+    <tr><td><code>destructive</code></td><td>Changes or deletes something, or runs code</td></tr>
+  </tbody>
+</table>
+</div>
+<pre tabindex="0" aria-label="Example policy file"><code>version: 1
+tools:
+  read_document:
+    action: allow
+    labels: [untrusted]
+  read_customer:
+    action: allow
+    labels: [private]
+  send_email:
+    action: allow
+    labels: [external]
+  delete_customer:
+    action: deny</code></pre>
+<p>A tool can have several labels. A tool that fetches any web address is both <code>untrusted</code> and <code>external</code>, because the address itself can carry data out.</p>
+
+<h2>3. Connect the agent to the gateway</h2>
+<p>Where your agent’s settings start the tool server, start Bufferstop instead and put the server’s own command after <code>--</code>. Many MCP clients use this format:</p>
+<pre tabindex="0" aria-label="MCP client settings"><code>{
+  "mcpServers": {
+    "my-tools": {
+      "command": "uv",
+      "args": [
+        "run", "--directory", "/path/to/bufferstop",
+        "bufferstop", "--policy", "/path/to/policy.yaml",
+        "--", "your-server-command"
+      ]
+    }
+  }
+}</code></pre>
+<p>Remove the old entry for the tool server. If the agent can still reach it directly, it can go around the gateway. The server does not inherit your environment variables, so pass the ones it needs with <code>--env NAME</code> before the <code>--</code>.</p>
+<p>For a remote server, use <code>--url https://tools.example.com/mcp</code> in place of the command.</p>
+
+<h2>4. Check that it blocks</h2>
+<p>The demo runs one scripted attack twice, without and with the gateway. It needs no API key, and all data is fake:</p>
+<pre tabindex="0" aria-label="Command to run the demo"><code>uv run python examples/poisoned_document.py</code></pre>
+<p>The email is sent without Bufferstop and blocked with it. With your own server, read the audit log to see each decision and its reason.</p>
+
+<h2>5. Tighten it</h2>
+<ul>
+  <li><strong>Ask a person:</strong> set <code>action: require_approval</code> on risky tools, and approve calls on a web page.</li>
+  <li><strong>Notice changed tools:</strong> save the tool descriptions with <code>--tools-lock</code>, so a server cannot quietly change them later.</li>
+  <li><strong>Limit the server:</strong> on Linux, <code>--sandbox</code> hides your files and the network from it.</li>
+  <li><strong>Keep a stop switch:</strong> with <code>--stop-file</code>, creating one file blocks every call.</li>
+</ul>
+<p>The <a href="https://github.com/PunithVT/bufferstop#readme">README</a> covers each of these.</p>
+
+<h2>Know the limits</h2>
+<p>A gateway protects only the calls that go through it, and it trusts your labels. Run one gateway for each agent, because everyone who connects shares one session. To see why the labels matter together, read <a href="lethal-trifecta.html">the lethal trifecta in MCP agents</a>.</p>
+</main>
+
+<footer class="wrap foot">
+  <p>Bufferstop is in early development and is not ready for production.</p>
+  <p><a href="https://github.com/PunithVT/bufferstop">GitHub</a></p>
+</footer>
+</body>
+</html>
