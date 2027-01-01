@@ -50,6 +50,7 @@ _OWN = frozenset(
 )
 _HARMLESS = frozenset("time date timezone clock ping version calculate calculator current".split())
 _ADDRESSES = frozenset("url uri link href endpoint webhook host domain".split())
+_FILES = frozenset("attachment file filename filepath path".split())
 _RECIPIENTS = frozenset("to cc bcc recipient recipients channel".split())
 
 _RISKY_TEXT = re.compile(
@@ -149,6 +150,8 @@ def _guess(tool: Tool, servers: Container[str]) -> tuple[Action, set[Label], lis
                 labels.discard(Label.UNTRUSTED)
         if sends:
             labels.add(Label.EXTERNAL)
+            if "upload" in verbs or arguments & _FILES:
+                labels.add(Label.PRIVATE)  # The file leaves in the same call.
         if changes:
             labels |= {Label.DESTRUCTIVE, Label.EXTERNAL}
     if web:
