@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from zlib import crc32
 
-from bufferstop.detectors.fold import fold
+from bufferstop.detectors.fold import fold, unescape
 
 MODEL_FILE = Path(__file__).with_name("injection_model.bin")
 # Text is scored in overlapping pieces, so a short attack is not lost in a long document.
@@ -47,7 +47,7 @@ class Model(NamedTuple):
 def split_words(text: str) -> list[str]:
     """Split into lower-case words. Numbers, links and email addresses lose their value."""
     words = []
-    for part in fold(text)[0].lower().split():
+    for part in fold(unescape(text))[0].lower().split():
         if "://" in part:
             words.append("<link>")
         elif "@" in part[1:-1]:

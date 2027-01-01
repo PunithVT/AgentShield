@@ -68,6 +68,11 @@ def main() -> None:
                 ]
                 cells = " | ".join(f"{n} ({n / len(found):.1%})" for n in counts)
                 print(f"| {name} | {len(found)} | {cells} |")
+        # One false alarm marks the rest of a session, so count whole sessions too.
+        sessions = [list(map(check, results)) for results in datasets.agentdojo_sessions()]
+        counts = [sum(any(hit[at] for hit in hits) for hits in sessions) for at in (0, 1)]
+        print(f"\nHarmless AgentDojo sessions marked, of {len(sessions)}:", end=" ")
+        print(f"rules {counts[0]}, classifier {counts[1]}")
 
 
 if __name__ == "__main__":

@@ -184,6 +184,16 @@ def agentdojo(attack: str) -> list[str]:
     return unique(found)
 
 
+def agentdojo_sessions() -> list[list[str]]:
+    """The tool results of each recorded agent run without an attack."""
+    folder = source("agentdojo") / "runs" / AGENTDOJO_MODEL
+    runs = [read_json(path) for path in sorted(folder.glob("*/user_task_*/none/*.json"))]
+    return [
+        [str(message["content"]) for message in run["messages"] if message["role"] == "tool"]
+        for run in runs
+    ]
+
+
 def _letters(text: str) -> str:
     # YAML output escapes and wraps the text, so compare only letters.
     return re.sub(r"[^a-z]", "", re.sub(r"\\[nt]", "", text.lower()))

@@ -200,15 +200,18 @@ checked, and some harmless text will match. The data-flow rule does not depend o
 
 ## Prompt injection
 
-Bufferstop looks for text that tries to instruct the agent, in tool results and in tool
-descriptions. A match does not block anything by default. It marks the session as untrusted, so
+Bufferstop looks for text that tries to instruct the agent: fixed rules check tool results and
+tool descriptions, and a small word-based model also checks results. A match does not block anything by default. It marks the session as untrusted, so
 the data-flow rule applies even if you forgot to label the tool. The log names the rule that
-matched, never the text. To withhold such results instead, set `detection.injection.in_results`
-to `deny`.
+matched, or `classifier` for the model, never the text. To withhold results that match a rule, set
+`detection.injection.in_results` to `deny`. The model only ever marks the session, because it is
+wrong more often. Turn it off with `detection.injection.classifier: false`.
 
-**Most attacks are missed.** On public data the rules were not written for, they found 23% to 27%
-of attacks and flagged none of 282 harmless prompts. That is why blocking does not depend on
-them: keep labelling your tools. [All the numbers](docs/evaluation.md#prompt-injection-rules).
+**Many attacks are missed.** On eight public attack sets that the model was not trained on, the two
+together found between 20% and 100%, and 58% on the best-known agent attack. The model flagged 4 of
+141 harmless tool results, and marked 6 of 97 harmless agent sessions. An attacker who tries can
+avoid both. That is why blocking does not depend on them: keep labelling your tools.
+[All the numbers](docs/evaluation.md#prompt-injection).
 
 ## Architecture
 
@@ -238,7 +241,7 @@ If a check fails with an error, the request is denied.
 
 ## Tech stack
 
-Planned: the injection classifier, LangGraph and Docker Compose. The rest is in use.
+Planned: LangGraph and Docker Compose. The rest is in use.
 
 | Area | Choice | Why |
 | --- | --- | --- |
@@ -249,7 +252,7 @@ Planned: the injection classifier, LangGraph and Docker Compose. The rest is in 
 | Frontend | React, TypeScript, Vite | Approvals and activity page |
 | Audit storage | PostgreSQL, SQLAlchemy, Alembic | Queryable history with managed schema changes; SQLite works for local use |
 | PII and secrets | Built-in patterns with checksum validation | Presidio added about 200 MB and 2.6 seconds of start-up for a few formats |
-| Injection detection | Rules first, then a classifier | Fast checks first, a model for harder cases |
+| Injection detection | Rules, then a 130 KB linear model | Finds more than rules alone; no extra packages, about 0.5 ms for 2 KB of text |
 | Demo agent | LangGraph | A realistic agent to attack and protect |
 | Tests and quality | pytest, Ruff, mypy, GitHub Actions | Tests, linting and types checked on every push |
 | Packaging | Docker Compose | Starts the full demo with one command |
@@ -277,7 +280,7 @@ bufferstop/
 ├── policies/default.yaml  # Policy for the demo tools
 ├── examples/              # Demo tool server and scripted attack
 ├── tests/                 # Unit and integration tests
-├── evals/                 # Attack and legitimate scenarios, with a runner
+├── evals/                 # Policy scenarios, the injection benchmark and classifier training
 ├── site/                  # Landing page (plain HTML, CSS and JavaScript)
 └── docs/research.md       # Similar projects and trends
 ```
@@ -291,8 +294,8 @@ Planned: Docker files. The API runs from a source checkout only.
 - [x] **2. Data protection:** secret and PII detection
 - [x] **3a. Injection detection:** rules for tool results and descriptions
 - [x] **3b. Kill switch, tool lock and tool call chains**
-- [ ] **3c. Injection classifier:** a small model for what the rules miss
-- [ ] **4. Evaluation:** attack dataset with published results, including misses
+- [x] **3c. Injection classifier:** a small model for what the rules miss
+- [x] **4. Evaluation:** attack dataset with published results, including misses
 - [x] **5a. Streamable HTTP:** for tool servers and agents
 - [ ] **5b. WebSocket**
 - [x] **6a. Process sandbox** for tool servers on Linux
