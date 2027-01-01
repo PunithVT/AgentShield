@@ -52,27 +52,4 @@ jobs:
       - run: npm test
       - run: npm run build
   binary:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - run: npm ci && npm run build
-        working-directory: frontend
-      - run: uv run --locked --isolated --managed-python --group binary pyinstaller binary/bufferstop.spec
-      - if: runner.os == 'Linux'
-        run: sudo apt-get install -y bubblewrap
-      - run: uv run pytest tests/integration/test_program.py tests/integration/test_approval_flow.py
-        env:
-          BUFFERSTOP_TEST_PROGRAM: ${{ github.workspace }}/dist/bufferstop
-      # The oldest supported Linux, without Python.
-      - if: runner.os == 'Linux'
-        run: docker run --rm -v "$PWD/dist:/dist:ro" almalinux:9-minimal /dist/bufferstop --version
+    uses: ./.github/workflows/binary.yml

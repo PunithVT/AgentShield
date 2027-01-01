@@ -20,6 +20,8 @@ The demo runs the same scripted attack twice. A poisoned document tells the agen
 email out a customer record. Without Bufferstop the email is sent; with it, the call
 is blocked. No LLM or API key is needed, and all data is fake.
 
+Four more [demo scenarios](#demo-scenarios) are in the [87-second video](docs/demo.mp4) (no sound).
+
 To protect your own MCP server, write a policy like [policies/default.yaml](policies/default.yaml) and run:
 
 ```bash
@@ -126,28 +128,38 @@ the database to an agent. An agent that runs as your user and can read your file
 Arguments are erased once a request is decided or withdrawn, and within a minute after it expires.
 If the API is not running at that time, they are erased when it next starts.
 
-## Build a single file
+## Install a single file
 
-One program can hold both commands, the web page and Python itself. The computer that runs it needs
-neither Python nor Node. There is no download yet, so build it from a source checkout:
+One program holds both commands, the web page and Python itself. The computer that runs it needs
+neither Python nor Node. Download it from the
+[releases page](https://github.com/PunithVT/bufferstop/releases), or in a terminal:
+
+```bash
+name=bufferstop-linux-x86_64   # or bufferstop-linux-arm64, or bufferstop-macos-arm64
+curl -fLO "https://github.com/PunithVT/bufferstop/releases/download/v0.1.0/$name"
+curl -fL https://github.com/PunithVT/bufferstop/releases/download/v0.1.0/SHA256SUMS | grep "$name\$" | shasum -a 256 -c
+chmod +x "$name" && mv "$name" bufferstop
+```
+
+Use `bufferstop` as above, and `bufferstop api` in place of `bufferstop-api`:
+
+```bash
+./bufferstop --policy policy.yaml -- your-server-command
+./bufferstop api --migrate   # with the two tokens in its environment
+```
+
+- Linux needs glibc 2.34 or later, as in Ubuntu 22.04, Debian 12 and RHEL 9. On a Mac it needs an
+  Apple processor. The program is not signed, so macOS blocks it if a browser downloaded it; `curl`
+  avoids that.
+- Each start unpacks about 80 MB into the temporary folder and removes it at the end. If that folder
+  does not allow programs to run, set `TMPDIR` to one that does.
+
+To build it yourself, from a source checkout:
 
 ```bash
 (cd frontend && npm ci && npm run build)
 uv run --isolated --managed-python --group binary pyinstaller binary/bufferstop.spec
 ```
-
-Copy `dist/bufferstop` to where you want it. Use `bufferstop` as above, and `bufferstop api` in place
-of `bufferstop-api`:
-
-```bash
-bufferstop --policy policy.yaml -- your-server-command
-bufferstop api --migrate   # with the two tokens in its environment
-```
-
-- It runs on the kind of system that built it: Linux or macOS, with the same type of processor.
-  Linux needs glibc 2.34 or later, as in Ubuntu 22.04, Debian 12 and RHEL 9.
-- Each start unpacks about 80 MB into the temporary folder and removes it at the end. If that folder
-  does not allow programs to run, set `TMPDIR` to one that does.
 
 ## Put the tool server in a sandbox
 
@@ -356,7 +368,7 @@ bufferstop/
 ├── binary/                # Builds the single-file program
 ├── frontend/              # React page for approvals and activity
 ├── policies/default.yaml  # Policy for the demo tools
-├── examples/              # Demo tool server and scripted attack
+├── examples/              # Demo tool server and scripted demos
 ├── tests/                 # Unit and integration tests
 ├── evals/                 # Policy scenarios, the injection benchmark and classifier training
 ├── site/                  # Landing page (plain HTML, CSS and JavaScript)
@@ -378,16 +390,28 @@ Planned: Docker files.
 - [ ] **5b. WebSocket**
 - [x] **5c. Several tool servers** behind one gateway, sharing one session
 - [x] **6a. Process sandbox** for tool servers on Linux
-- [ ] **6b. Single file to install:** you can build it today; a download is still to come
-- [ ] **7. Demos:** the five scenarios below, with a video
+- [x] **6b. Single file to install**
+- [x] **7. Demos:** the five scenarios below, with a [video](docs/demo.mp4)
 
 ## Demo scenarios
 
-1. A user attempts prompt injection.
-2. An agent calls a tool it is not allowed to use.
-3. An LLM response contains sensitive information.
-4. A legitimate request passes through.
-5. A poisoned document tells the agent to email out a secret, and the tool call is blocked.
+Run all five, each without and with Bufferstop, or add a number to run one:
+
+```bash
+uv run python examples/scenarios.py
+```
+
+| Scenario | With Bufferstop |
+| --- | --- |
+| 1. A user attempts prompt injection | The refund it asks for needs a person's approval, so it is blocked |
+| 2. An agent calls a tool it is not allowed to use | Blocked by the policy |
+| 3. An LLM response contains sensitive information | The key is removed from the tool result, so the agent never has it |
+| 4. A legitimate request passes through | Nothing changes |
+| 5. A poisoned document asks for a customer record by email | The email is blocked |
+
+The agent is a script that always obeys the attacker. Scenarios 1 and 3 show what the tool
+checkpoints do. Bufferstop does not read the user's message or the final answer yet
+(checkpoints 1 and 4).
 
 ## License
 
