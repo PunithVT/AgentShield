@@ -144,6 +144,63 @@ uv run bufferstop --policy policy.yaml --servers servers.yaml
 An agent that also connects to a server directly goes around the gateway, so remove those
 connections from its settings.
 
+## Cover Claude Code's own tools
+
+Claude Code reads web pages, reads files and runs commands with tools of its own. They do not pass
+through the gateway, so on its own the gateway cannot know that the session has read an untrusted
+page. A hook closes most of that gap. Claude Code runs it before and after each tool call, and it
+shares one memory with the gateway:
+
+| The session | Then the agent tries | Result |
+| --- | --- | --- |
+| Reads a web page with its own tool, and a customer record through the gateway | To send an email through the gateway | Blocked by the gateway |
+| Reads a web page and your files with its own tools | `git push`, `curl` or another way out | Claude Code asks you |
+
+1. Start the gateway with a memory folder, and note the name you give it in Claude Code:
+
+   ```bash
+   claude mcp add safe -- bufferstop --policy /path/to/policy.yaml --memory ~/.bufferstop -- your-server-command
+   ```
+
+2. Print the hook's settings, and add them to `~/.claude/settings.json`:
+
+   ```bash
+   bufferstop-hook --policy policy.yaml --memory ~/.bufferstop --gateway safe --settings
+   ```
+
+   Use `uv run` before both commands in a source checkout, and `bufferstop hook` with the single file.
+   Without a gateway, leave `--gateway` out. The hook then covers Claude Code's own tools alone.
+
+It needs Claude Code 2.1.295 or later on Linux or macOS. Older versions let a call through when a
+hook fails. With `--memory`, the gateway blocks every call that the hook did not announce, so a
+missing hook is noticed at once.
+
+What the hook assumes can be changed in the policy. These are examples:
+
+```yaml
+agent_tools:
+  action: require_approval   # Claude Code asks you. Or deny
+  trusted_sites: ["https://docs.python.org"]
+  labels:
+    mcp__tickets: [untrusted, private]   # all tools of a server that is not behind the gateway
+```
+
+- Web pages are `untrusted`, and files and command output are `private`. A command that seems to use the
+  network, a server that is not behind the gateway and a tool the hook does not know get all three
+  labels.
+- A call that seems to send a secret out is asked about in every session, and so is a change to
+  Bufferstop's or Claude Code's settings.
+- Instructions found in a file or a command's output make the session untrusted.
+- `--stop-file` works for the hook too. Decisions are logged in `hook-audit.jsonl` in the memory folder.
+- A resumed session keeps its marks. If it has no record, it counts as both untrusted and private.
+- With `claude -p` nobody can answer, so Claude Code refuses what the hook asks about. Use `deny` if
+  you turn Claude Code's permission prompts off.
+
+**This is a guardrail, not a wall.** The hook guesses from the words in a command. It does not notice
+a script that the agent wrote earlier and that uses the network, and an agent that runs as you could
+change the hook's files with a command that hides their names. Use Claude Code's own
+[sandbox](https://code.claude.com/docs/en/sandboxing) to limit the network for commands.
+
 ## Approve calls from a web page
 
 Tools marked `require_approval` can wait for a person. You need Node 20.19 or later to build the page.
@@ -329,6 +386,8 @@ To notice later if the newest entries are removed, keep this checkpoint elsewher
 - A gateway also blocks all calls if its log file is deleted, replaced or shortened while it runs.
   Renaming it is fine. The gateway keeps writing to the renamed file until it restarts.
 - A new key needs a new file or database. So does a log file from before this check existed.
+- The log of [the hook](#cover-claude-codes-own-tools) never uses the key, because the agent could read
+  it. Check `hook-audit.jsonl` without the key set.
 - On Windows, give each gateway its own file. Elsewhere, several can share one.
 
 This shows that a log was changed, but does not prevent it. It does not help against someone who has
@@ -343,7 +402,8 @@ depend on detecting the injection.
 **Limits**
 
 - It relies on correct labels, and on the agent having no other route to its tools or the network.
-  Put [all its tool servers](#several-tool-servers) behind one gateway.
+  Put [all its tool servers](#several-tool-servers) behind one gateway, and use
+  [the hook](#cover-claude-codes-own-tools) for Claude Code's own tools.
 - It is deliberately strict: some legitimate workflows will be blocked.
 - It does not stop private data being sent out before any untrusted content is seen.
 - Without `--api-url`, `require_approval` simply blocks the call.
@@ -474,6 +534,7 @@ flowchart LR
 | 4. Final output | PII and secrets reaching the user |
 
 Checkpoints 2 and 3 work today. Checkpoints 1 and 4 are planned. Checkpoints 2 and 3 run in the MCP proxy, so the agent cannot skip them.
+A hook runs parts of both for the tools built into Claude Code.
 Checkpoints 1 and 4 will be HTTP endpoints that the agent application calls.
 
 A check can allow, block or ask a person. In results it can also remove the sensitive part.
@@ -511,6 +572,8 @@ bufferstop/
 │   ├── proxy/             # MCP proxy and tool lock
 │   ├── detectors/         # Secrets, personal data and prompt injection
 │   ├── audit/             # Audit log, to a file or the API, and the check for changes
+│   ├── agent/             # Hook for the tools built into Claude Code
+│   ├── shared.py          # Session memory that the hook and the gateway share
 │   ├── approval.py        # Waits for a person's decision
 │   ├── stop.py            # Kill switch
 │   ├── watch.py           # Watch-only mode and its report
@@ -543,7 +606,8 @@ Planned: Docker files.
 - **5b. WebSocket: left out.** It is not a standard MCP transport, and version 2 of the MCP Python SDK removed it
 - [x] **5c. Several tool servers** behind one gateway, sharing one session
 - [x] **5d. Easier start:** a drafted policy and a watch-only mode
-- [x] **5e. Tamper-evident log:** linked entries and a command that checks them
+- [x] **5e. Claude Code hook:** covers its own web, file and shell tools
+- [x] **5f. Tamper-evident log:** linked entries and a command that checks them
 - [x] **6a. Process sandbox** for tool servers on Linux
 - [x] **6b. Single file to install**
 - [x] **7. Demos:** the five scenarios below, with a [video](docs/demo.mp4)
