@@ -9,9 +9,9 @@ import re
 # A word with one of these names reaches the network, wherever it stands. Looking only at the
 # first word would miss `sudo curl` or `xargs curl`.
 _NETWORK = frozenset(
-    "aria2c az bunx curl dig doctl flyctl ftp gcloud gh glab gsutil heroku host httpie https "
-    "lftp nc ncat netcat netlify ngrok nmap nslookup npx pipx rclone rsync scp sftp "
-    "socat ssh telnet vercel wget wrangler uvx xh aws".split()
+    "aliyun aria2c aws az bunx curl dig doctl flyctl ftp gcloud gh glab gsutil hcloud heroku "
+    "host httpie https ibmcloud lftp nc ncat netcat netlify ngrok nmap npx nslookup oci pipx "
+    "rclone rsync scp sftp socat ssh telnet uvx vercel wget wrangler xh".split()
 )
 # These do so only with one of the words after them.
 _INSTALL = frozenset("add ci create dlx download exec i init install publish up update".split())

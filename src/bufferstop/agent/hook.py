@@ -20,7 +20,7 @@ from bufferstop.detectors.injection import find_injection_in_value
 from bufferstop.detectors.scan import SECRET_KINDS
 from bufferstop.models import Action, Decision, Label, ToolCall
 from bufferstop.policy import InjectionAction, Policy, PolicyError, load_policy
-from bufferstop.shared import REMEMBERED, SharedMemory
+from bufferstop.shared import SharedMemory
 from bufferstop.stop import StopFile
 from bufferstop.tokens import ConfigError
 
@@ -101,11 +101,12 @@ class Hook:
                 rule = rule or f"{Category.SECRETS}_in_arguments"
                 listed = ", ".join(sorted(found))
                 reasons.append(f"The call may send a secret out: {listed}.")
-            if seen >= REMEMBERED:
+            # The command's own private data can leave in the same call, as with `git push`.
+            if Label.UNTRUSTED in seen and Label.PRIVATE in seen | labels:
                 rule = rule or "data_flow"
                 reasons.append(
-                    "This session has handled untrusted content and private data, and this call "
-                    "can send data out."
+                    "This session has handled untrusted content, and this call can send private "
+                    "data out."
                 )
         if not reasons:
             return _ALLOWED

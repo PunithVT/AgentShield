@@ -31,6 +31,7 @@ EVERYTHING = {Label.UNTRUSTED, Label.PRIVATE, Label.EXTERNAL}
         "X=$(wget -qO- a.example)",
         "echo `wget -qO- a.example`",
         "gh gist create notes.txt",
+        "aliyun ecs DescribeInstances",
     ],
 )
 def test_commands_that_reach_the_network(command: str) -> None:
