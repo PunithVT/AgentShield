@@ -8,6 +8,7 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .mypy_cache/
+.cache/
 .ruff_cache/
 dist/
 build/
@@ -18,4 +19,3 @@ build/
 *.sqlite3
 node_modules/
 frontend/dist/
-.cache/
