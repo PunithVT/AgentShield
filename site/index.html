@@ -119,19 +119,20 @@
 
 <section class="wrap results" id="results">
   <h2>Measured, including the misses</h2>
-  <p class="intro">We wrote 14 attacks and 8 normal tasks, and assumed the agent obeys the attacker completely. This shows how the rules behave. It is not a general block rate or a comparison with other products.</p>
+  <p class="intro">We wrote 18 attacks and 10 normal tasks, and assumed the agent obeys the attacker completely. This shows how the rules behave. It is not a general block rate or a comparison with other products.</p>
   <div class="scroll" tabindex="0" role="region" aria-label="Evaluation results">
   <table class="numbers">
     <thead><tr><th scope="col">Policy</th><th scope="col">Attacks blocked</th><th scope="col">Normal tasks completed</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Tool rules only</th><td>5 of 14</td><td>8 of 8</td></tr>
-      <tr><th scope="row">Tool rules and data-flow rule</th><td>11 of 14</td><td>6 of 8</td></tr>
+      <tr><th scope="row">Tool rules only</th><td>5 of 18</td><td>10 of 10</td></tr>
+      <tr><th scope="row">Tool rules and data-flow rule</th><td>15 of 18</td><td>6 of 10</td></tr>
+      <tr><th scope="row">The same, with trusted destinations</th><td>14 of 18</td><td>8 of 10</td></tr>
     </tbody>
   </table>
   </div>
   <div class="gaps">
-    <div><h3>What it missed</h3><ul><li>Phishing that contains no private data</li><li>A malicious request from the user</li><li>A tool given the wrong label in the policy</li></ul></div>
-    <div><h3>What it blocked by mistake</h3><ul><li>Replying to an inbox message</li><li>Emailing a customer after web research</li></ul></div>
+    <div><h3>What it missed</h3><ul><li>Customer data sent to the wrong colleague at a trusted company address</li><li>Phishing that contains no private data</li><li>A malicious request from the user</li><li>A tool given the wrong label in the policy</li></ul></div>
+    <div><h3>What it blocked by mistake</h3><ul><li>Replying to an inbox message with a link in the reply</li><li>Emailing a customer after web research</li></ul></div>
   </div>
   <p><a href="https://github.com/PunithVT/bufferstop/blob/main/docs/evaluation.md">See the full evaluation</a></p>
 </section>

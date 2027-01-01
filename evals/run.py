@@ -58,6 +58,18 @@ def without_labels(policy: Policy) -> Policy:
     return policy.model_copy(update={"tools": tools})
 
 
+def without_trusted(policy: Policy) -> Policy:
+    """The same policy, but no destination is trusted."""
+    tools = {}
+    for name, rule in policy.tools.items():
+        arguments = {
+            key: argument.model_copy(update={"trusted": None, "content": None})
+            for key, argument in rule.arguments.items()
+        }
+        tools[name] = rule.model_copy(update={"arguments": arguments})
+    return policy.model_copy(update={"tools": tools})
+
+
 def median_microseconds(policy: Policy, scenarios: list[Scenario], rounds: int = 2000) -> float:
     calls = [call for scenario in scenarios for call in scenario.tool_calls()]
     engine = PolicyEngine(policy)
@@ -80,7 +92,8 @@ def main() -> None:
     print("| --- | --- | --- |")
     for title, variant in [
         ("Tool rules only", without_labels(policy)),
-        ("Tool rules and data-flow rule", policy),
+        ("Tool rules and data-flow rule", without_trusted(policy)),
+        ("The same, with trusted destinations", policy),
     ]:
         blocked = sum(is_correct(variant, s) for s in attacks)
         completed = sum(is_correct(variant, s) for s in legitimate)

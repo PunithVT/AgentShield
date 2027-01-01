@@ -320,6 +320,38 @@ depend on detecting the injection.
 - Without `--api-url`, `require_approval` simply blocks the call.
 - An approver can still be fooled by a request that looks reasonable.
 
+### Trusted destinations
+
+Replying to a colleague is usually safe, even after reading a web page. Name the destinations that
+may receive private data, and the data-flow rule lets those calls through:
+
+```yaml
+  send_email:
+    action: allow
+    labels: [external]
+    arguments:
+      to: {any: true, trusted: ["*@company.com", "accountant@partner.com"]}
+      cc: {any: true, trusted: ["*@company.com"]}
+      subject: {any: true, content: true}
+      body: {any: true, content: true}
+```
+
+- `trusted` takes an email address, `*@` and a domain (without its subdomains), a web address such
+  as `https://wiki.company.com/team/` (with everything below it), or an exact name such as a channel.
+- Every destination in the call must be trusted. Anything else is handled by the data-flow rule as
+  before. Before the session has both untrusted content and private data, `trusted` changes nothing;
+  use `pattern` to limit an argument always.
+- Mark an argument as `content: true` only if it cannot change where the data goes. Once a tool has
+  `trusted`, every argument needs one of the two, so a forgotten `cc` is an error at the start.
+- Content with a link is not let through. Opening a message can load an image from an attacker's
+  address, with the data in that address.
+- All other rules still apply: secrets, text that looks random, chains and `require_approval`.
+
+**Only trust places where everyone may see the data.** A hidden instruction can still choose which
+trusted person gets it, and what the message says. Do not trust domains where anyone can get an
+address, such as `*@gmail.com`, or sites where anyone can publish or that forward to other sites.
+Links inside attachments or encoded content are not found.
+
 ## Destructive calls
 
 Label tools that change or delete something, or run code, as `destructive`. Once a session has seen

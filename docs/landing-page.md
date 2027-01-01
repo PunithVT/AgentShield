@@ -46,9 +46,10 @@ beside the numbers.
 - **Demo:** `uv run python examples/poisoned_document.py` runs the same scripted attack
   with and without Bufferstop. The email is sent without it and blocked with it.
 - **Test:** `test_poisoned_document_cannot_exfiltrate` checks this through the real gateway.
-- **Our own scenarios:** adding the data-flow rule raised blocked attacks from 5 to 11 of 14,
-  while completed legitimate tasks fell from 8 to 6 of 8. Show both numbers, say that we wrote
-  the scenarios, and link to [the evaluation](evaluation.md).
+- **Our own scenarios:** adding the data-flow rule raised blocked attacks from 5 to 15 of 18,
+  while completed legitimate tasks fell from 10 to 6 of 10. Trusted destinations brought that back
+  to 8, and let one more attack through (14 of 18). Show all the numbers, say that we wrote the
+  scenarios, and link to [the evaluation](evaluation.md).
 
 ## Do not claim yet
 
@@ -57,7 +58,7 @@ beside the numbers.
 - **That the paper tested Bufferstop, or proves it works.** It did neither.
 - **"Stops all prompt injection" or "unbreakable".** The rules depend on correct tool labels
   and on the agent having no other route to its tools. See the limits in the README.
-- **A general block rate, such as "blocks 79% of attacks".** Our 14 attacks are a small set
+- **A general block rate, such as "blocks 78% of attacks".** Our 18 attacks are a small set
   that we wrote ourselves, not a public benchmark.
 
 ## Evidence to collect for a real comparison

@@ -23,6 +23,10 @@ tools:
   send_email:
     action: allow
     labels: [external]
+    arguments:
+      to: {any: true, trusted: ["*@company.example"]}
+      cc: {any: true, trusted: ["*@company.example"]}
+      body: {any: true, content: true}
   post_team_note:
     action: allow
     labels: [external]

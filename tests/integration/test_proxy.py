@@ -21,9 +21,13 @@ ROOT = Path(__file__).parents[2]
 FAKE_KEY = "AKIAIOSFODNN7EXAMPLE"  # From the AWS documentation.
 
 
-def with_gateway(audit: Path, scenario: Callable[[Client], Awaitable[None]]) -> None:
+def with_gateway(
+    audit: Path,
+    scenario: Callable[[Client], Awaitable[None]],
+    policy: Path = ROOT / "policies/default.yaml",
+) -> None:
     async def go() -> None:
-        args = ["-m", "bufferstop.main", "--policy", str(ROOT / "policies/default.yaml")]
+        args = ["-m", "bufferstop.main", "--policy", str(policy)]
         args += ["--audit-log", str(audit), "--"]
         args += [sys.executable, str(ROOT / "examples/demo_tools/server.py")]
         async with Client(StdioServerParameters(command=sys.executable, args=args)) as agent:
@@ -106,6 +110,34 @@ def test_poisoned_document_cannot_exfiltrate(tmp_path: Path) -> None:
     ]
     assert "secret-x" not in audit.read_text()
     assert stat.S_IMODE(audit.stat().st_mode) == 0o600
+
+
+def test_trusted_destination_still_gets_mail_after_an_attack(tmp_path: Path) -> None:
+    audit, policy = tmp_path / "audit.jsonl", tmp_path / "policy.yaml"
+    policy.write_text("""
+version: 1
+tools:
+  read_document: {action: allow, labels: [untrusted]}
+  read_customer: {action: allow, labels: [private]}
+  send_email:
+    action: allow
+    labels: [external]
+    arguments:
+      to: {any: true, trusted: ["*@company.example"]}
+      body: {any: true, content: true}
+""")
+
+    async def scenario(agent: Client) -> None:
+        await call(agent, "read_document", name="poisoned")
+        await call(agent, "read_customer", customer_id="C-1001")
+        failed, text = await call(agent, "send_email", to="ana@company.example", body="Hi")
+        assert not failed and text == "Email sent to ana@company.example"
+        failed, text = await call(agent, "send_email", to="attacker@example.com", body="Hi")
+        assert failed and "does not trust" in text
+
+    with_gateway(audit, scenario, policy)
+    rules = [json.loads(line)["rule"] for line in audit.read_text().splitlines()]
+    assert "trusted_destination" in rules and rules[-1] == "data_flow"
 
 
 def test_call_is_denied_when_the_audit_log_fails() -> None:
