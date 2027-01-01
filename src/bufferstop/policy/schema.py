@@ -231,6 +231,37 @@ class DetectionRule(BaseModel):
     random_text: RandomTextRule = Field(default_factory=RandomTextRule)
 
 
+class AgentToolsRule(BaseModel):
+    """For the tools that are built into the agent. Only the hook uses this."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # By default the agent's own permission prompt asks the person who uses it.
+    action: Literal[Action.DENY, Action.REQUIRE_APPROVAL] = Action.REQUIRE_APPROVAL
+    # Replaces what Bufferstop assumes about a tool, or about all tools of `mcp__<server>`.
+    labels: dict[str, frozenset[Label]] = Field(default_factory=dict)
+    # Pages that are not untrusted, and addresses that may be fetched at any time.
+    trusted_sites: tuple[str, ...] = ()
+
+    @field_validator("labels")
+    @classmethod
+    def _must_have_an_effect(
+        cls, value: dict[str, frozenset[Label]]
+    ) -> dict[str, frozenset[Label]]:
+        if any(Label.DESTRUCTIVE in labels for labels in value.values()):
+            raise ValueError("the label destructive has no effect on the agent's own tools")
+        return value
+
+    @field_validator("trusted_sites")
+    @classmethod
+    def _must_be_sites(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for entry in value:
+            check_entry(entry)
+            if "://" not in entry:
+                raise ValueError(f"a trusted site starts with https://: {entry}")
+        return value
+
+
 class Policy(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -239,6 +270,7 @@ class Policy(BaseModel):
     detection: DetectionRule = Field(default_factory=DetectionRule)
     destructive: DestructiveRule = Field(default_factory=DestructiveRule)
     chains: tuple[ChainRule, ...] = ()
+    agent_tools: AgentToolsRule = Field(default_factory=AgentToolsRule)
     tools: dict[str, ToolRule]
 
     @model_validator(mode="after")
