@@ -207,6 +207,25 @@ agent_tools:
 - With `claude -p` nobody can answer, so Claude Code refuses what the hook asks about. Use `deny` if
   you turn Claude Code's permission prompts off.
 
+### Codex
+
+The hook works for OpenAI's Codex too. Add the gateway to Codex, then put the hook's settings in
+`~/.codex/hooks.json`, and trust the hook with `/hooks` in Codex. Until then, Codex skips it:
+
+```bash
+codex mcp add safe -- bufferstop --policy /path/to/policy.yaml --memory ~/.bufferstop -- your-server-command
+bufferstop-hook --agent codex --policy policy.yaml --memory ~/.bufferstop --gateway safe --settings
+```
+
+- **It denies instead of asking.** Codex has no way for a hook to ask, and runs the call if one tries.
+  Do yourself what you want done, such as `git push`.
+- Codex does not tell hooks about web searches. The hook looks for them in the file where Codex
+  records the session. OpenAI may change that format. If the file is missing or not understood, the
+  session counts as `untrusted`.
+- If the hook crashes or takes longer than 30 seconds, Codex runs the call. Calls through the gateway
+  are still blocked then. Keep Codex's own sandbox on, which turns the network off for commands.
+- Tried with Codex 0.180 on Linux, with a scripted model. Not tried on Windows.
+
 **This is a guardrail, not a wall.** The hook guesses from the words in a command. It does not notice
 a script or a local server that the agent wrote earlier and that uses the network, and an agent that runs as you could
 change the hook's files with a command that hides their names. Use Claude Code's own
@@ -700,7 +719,7 @@ bufferstop/
 │   ├── proxy/             # MCP proxy and tool lock
 │   ├── detectors/         # Secrets, personal data and prompt injection
 │   ├── audit/             # Audit log, to a file or the API, the check for changes and monitoring
-│   ├── agent/             # Hook for the tools built into Claude Code
+│   ├── agent/             # Hook for the tools built into Claude Code and Codex
 │   ├── shared.py          # Session memory that the hook and the gateway share
 │   ├── approval.py        # Waits for a person's decision
 │   ├── stop.py            # Kill switch
@@ -737,7 +756,7 @@ Planned: Docker files.
 - **5b. WebSocket: left out.** It is not a standard MCP transport, and version 2 of the MCP Python SDK removed it
 - [x] **5c. Several tool servers** behind one gateway, sharing one session
 - [x] **5d. Easier start:** a drafted policy and a watch-only mode
-- [x] **5e. Claude Code hook:** covers its own web, file and shell tools
+- [x] **5e. Claude Code and Codex hook:** covers their own web, file and shell tools
 - [x] **5f. Tamper-evident log:** linked entries and a command that checks them
 - [x] **5g. Monitoring:** log entries as OpenTelemetry logs
 - [x] **5h. Named agents:** which agent made a call, with a token for each

@@ -11,6 +11,8 @@ _FOLDERS = "agent-memory|agents|commands|hooks|output-styles|rules|skills"
 # CLAUDE.md, AGENTS.md, .claude/rules/..., ~/.claude/projects/<name>/memory/...
 _NOTES = (
     r"(?:(?:CLAUDE(?:\.local)?|AGENTS(?:\.override)?)\.md"
+    r"|\.codex[\\/](?:agents|memories|prompts|rules|skills)[\\/][^\s\"';&|]+"
+    r"|\.agents[\\/]skills[\\/][^\s\"';&|]+"
     rf"|\.claude[\\/](?:{_FOLDERS}|projects[\\/][^\\/\s]+[\\/]memory)[\\/][^\s\"';&|]+)"
 )
 _PATH = re.compile(rf"(?:^|[\\/]){_NOTES}$", re.IGNORECASE)
