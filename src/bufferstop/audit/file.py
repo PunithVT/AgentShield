@@ -3,6 +3,7 @@
 import json
 import os
 import stat
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -12,14 +13,16 @@ import anyio
 from bufferstop.audit.chain import START, Checker, Link, LogChangedError, check_seal, seal
 from bufferstop.tokens import ConfigError
 
-try:
+if sys.platform == "win32":
+    import msvcrt
+else:
     import fcntl
-except ImportError:  # Windows. There, each gateway needs a file of its own.
-    fcntl = None  # type: ignore[assignment]
 
 LOCK_TIMEOUT = 5.0  # Seconds. The lock is held for less than a millisecond.
 _LOCK_RETRY = 0.01
 _CHUNK = 64 * 1024
+# Windows does not let others read what is locked, so one byte far behind the entries is locked.
+_LOCKED_BYTE = 1 << 62
 _OPEN = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0)
 
 
@@ -128,13 +131,37 @@ class LogFile:
             _unlock(self._fd)
 
 
-def _try_lock(fd: int) -> bool:
-    if fcntl is not None:
+if sys.platform == "win32":
+
+    def _try_lock(fd: int) -> bool:
+        try:
+            _lock_byte(fd, msvcrt.LK_NBLCK)
+        except PermissionError:
+            return False
+        return True
+
+    def _unlock(fd: int) -> None:
+        _lock_byte(fd, msvcrt.LK_UNLCK)
+
+    def _lock_byte(fd: int, mode: int) -> None:
+        before = os.lseek(fd, 0, os.SEEK_CUR)
+        os.lseek(fd, _LOCKED_BYTE, os.SEEK_SET)
+        try:
+            msvcrt.locking(fd, mode, 1)
+        finally:
+            os.lseek(fd, before, os.SEEK_SET)
+
+else:
+
+    def _try_lock(fd: int) -> bool:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return False
-    return True
+        return True
+
+    def _unlock(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 def _wait_for_lock(fd: int) -> None:
@@ -143,11 +170,6 @@ def _wait_for_lock(fd: int) -> None:
         if time.monotonic() > deadline:
             raise ConfigError("another program keeps the audit log locked")
         time.sleep(_LOCK_RETRY)
-
-
-def _unlock(fd: int) -> None:
-    if fcntl is not None:
-        fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 def parse(line: bytes) -> dict[str, Any] | None:
