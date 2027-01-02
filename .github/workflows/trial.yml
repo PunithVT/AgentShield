@@ -1,0 +1,31 @@
+name: Trial
+on:
+  push:
+    branches: [windows-trial]
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - run: npm install -g @anthropic-ai/claude-code@2.1.358
+      - run: uv run python trial/trial.py $env:RUNNER_TEMP\t1 .venv\Scripts\bufferstop-hook.exe
+      - run: npm ci; npm run build
+        if: always()
+        working-directory: frontend
+      - run: uv run --locked --isolated --managed-python --group binary pyinstaller binary/bufferstop.spec
+        if: always()
+      - run: uv run python trial/trial.py $env:RUNNER_TEMP\t2 dist\bufferstop.exe hook
+        if: always()
+      - run: uv run pytest -q --tb=short tests/integration/test_program.py tests/integration/test_approval_flow.py
+        if: always()
+        env:
+          BUFFERSTOP_TEST_PROGRAM: ${{ github.workspace }}/dist/bufferstop.exe
+      - run: uv run --locked --isolated --managed-python --no-dev python binary/licenses.py > l.txt; (Get-Item l.txt,dist\bufferstop.exe).Length
+        if: always()
+        env:
+          PYTHONUTF8: "1"
