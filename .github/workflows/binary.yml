@@ -13,6 +13,7 @@ jobs:
           - { os: ubuntu-latest, name: bufferstop-linux-x86_64 }
           - { os: ubuntu-24.04-arm, name: bufferstop-linux-arm64 }
           - { os: macos-latest, name: bufferstop-macos-arm64 }
+          - { os: windows-latest, name: bufferstop-windows-x86_64.exe }
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     steps:
@@ -30,15 +31,18 @@ jobs:
         run: sudo apt-get install -y bubblewrap
       - run: uv run pytest tests/integration/test_program.py tests/integration/test_approval_flow.py
         env:
-          BUFFERSTOP_TEST_PROGRAM: ${{ github.workspace }}/dist/bufferstop
+          BUFFERSTOP_TEST_PROGRAM: ${{ github.workspace }}/dist/bufferstop${{ runner.os == 'Windows' && '.exe' || '' }}
       # The oldest supported Linux, without Python.
       - if: runner.os == 'Linux'
         run: docker run --rm -v "$PWD/dist:/dist:ro" almalinux:9-minimal /dist/bufferstop --version
       # Only a release keeps the files.
       - if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          PYTHONUTF8: "1"
         run: |
           mkdir release
-          mv dist/bufferstop "release/${{ matrix.name }}"
+          mv dist/bufferstop* "release/${{ matrix.name }}"
           uv run --locked --isolated --managed-python --no-dev python binary/licenses.py > "release/${{ matrix.name }}-licenses.txt"
       - if: startsWith(github.ref, 'refs/tags/')
         uses: actions/upload-artifact@v4
