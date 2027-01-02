@@ -25,6 +25,7 @@ from mcp.types import (
     Tool,
 )
 
+from bufferstop.agent import codex
 from bufferstop.approval import ApprovalError, ApprovalStatus, Approver
 from bufferstop.audit import AuditLog
 from bufferstop.finish import finish
@@ -90,7 +91,7 @@ _UNANNOUNCED = Decision(
     action=Action.DENY,
     rule="hook_missing",
     reason=(
-        "Bufferstop's hook in Claude Code did not announce this call, so it is unknown what the "
+        "Bufferstop's hook in the agent did not announce this call, so it is unknown what the "
         "agent's own tools have read."
     ),
 )
@@ -265,7 +266,9 @@ def create_proxy(
             return _blocked(_TOO_MANY.reason)
 
         async def run(deliver: Deliver | None) -> CallToolResult:
-            return await check_and_forward(call, (params.meta or {}).get(_CALL_ID), deliver)
+            meta = params.meta or {}
+            call_id = meta.get(_CALL_ID, meta.get(codex.CALL_ID))
+            return await check_and_forward(call, call_id, deliver)
 
         def ended() -> None:
             nonlocal active
