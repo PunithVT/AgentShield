@@ -237,7 +237,8 @@ agent_tools:
 - A call that seems to send a secret out is asked about in every session, and so is a change to
   Bufferstop's or Claude Code's settings.
 - After untrusted content, it asks before the agent changes files that later sessions follow:
-  `CLAUDE.md`, `AGENTS.md`, the agent's own memory, and rules, skills and the like in `.claude`.
+  `CLAUDE.md`, `AGENTS.md`, `copilot-instructions.md`, the agent's own memory, and rules, skills and the
+  like in folders such as `.claude` and `.github`.
   Otherwise an attack on a web page could come back in a session that never saw the page.
 - Instructions found in a file or a command's output make the session untrusted.
 - `--stop-file` works for the hook too. Decisions are logged in `hook-audit.jsonl` in the memory folder.
@@ -263,6 +264,28 @@ bufferstop-hook --agent codex --policy policy.yaml --memory ~/.bufferstop --gate
 - If the hook crashes or takes longer than 30 seconds, Codex runs the call. Calls through the gateway
   are still blocked then. Keep Codex's own sandbox on, which turns the network off for commands.
 - Tried with Codex 0.180 on Linux, with a scripted model. Not tried on Windows.
+
+### GitHub Copilot
+
+The hook works for Copilot CLI too. Add the gateway, then save the hook's settings as a file of their
+own in `~/.copilot/hooks`:
+
+```bash
+copilot mcp add safe -- bufferstop --policy /path/to/policy.yaml --memory ~/.bufferstop -- your-server-command
+mkdir -p ~/.copilot/hooks
+bufferstop-hook --agent copilot --policy policy.yaml --memory ~/.bufferstop --gateway safe --settings > ~/.copilot/hooks/bufferstop.json
+```
+
+- It asks you, even when Copilot may use all tools without asking. With `copilot -p` and in autopilot,
+  nobody can answer, so Copilot refuses the call.
+- A subagent shares one record with the session that started it.
+- Copilot names a server's tools `server-tool`. Do not give another server a name that starts with the
+  gateway's name and a hyphen, such as `safe-two`: the hook would leave its tools to the gateway. In
+  `labels`, name each tool in full, such as `tickets-search`.
+- If the hook takes longer than 30 seconds, Copilot goes on without it. A project can also turn your
+  hooks off with `disableAllHooks` in `.github/copilot/settings.json`. Calls through the gateway are
+  still blocked then.
+- Tried with Copilot CLI 1.0.129 on Linux, with a scripted model. Not tried on Windows or in VS Code.
 
 **This is a guardrail, not a wall.** The hook guesses from the words in a command. It does not notice
 a script or a local server that the agent wrote earlier and that uses the network, and an agent that runs as you could
@@ -764,7 +787,7 @@ bufferstop/
 │   ├── proxy/             # MCP proxy and tool lock
 │   ├── detectors/         # Secrets, personal data and prompt injection
 │   ├── audit/             # Audit log, to a file or the API, the check for changes and monitoring
-│   ├── agent/             # Hook for the tools built into Claude Code and Codex
+│   ├── agent/             # Hook for the tools built into coding agents
 │   ├── shared.py          # Session memory that the hook and the gateway share
 │   ├── approval.py        # Waits for a person's decision
 │   ├── stop.py            # Kill switch
@@ -801,7 +824,7 @@ Planned: Docker files.
 - **5b. WebSocket: left out.** It is not a standard MCP transport, and version 2 of the MCP Python SDK removed it
 - [x] **5c. Several tool servers** behind one gateway, sharing one session
 - [x] **5d. Easier start:** a drafted policy and a watch-only mode
-- [x] **5e. Claude Code and Codex hook:** covers their own web, file and shell tools
+- [x] **5e. Hook for Claude Code, Codex and GitHub Copilot:** covers their own web, file and shell tools
 - [x] **5f. Tamper-evident log:** linked entries and a command that checks them
 - [x] **5g. Monitoring:** log entries as OpenTelemetry logs
 - [x] **5h. Named agents:** which agent made a call, with a token for each
