@@ -99,6 +99,21 @@ server's bearer token, so the agent never sees it:
 uv run bufferstop --policy policy.yaml --url https://tools.example.com/mcp --url-token-env TOOLS_TOKEN
 ```
 
+Many hosted servers, such as Notion's, let you sign in with your browser instead of giving you a
+token. Do that once, without `--policy`. Then give the gateway the same folder:
+
+```bash
+uv run bufferstop --sign-in ~/.bufferstop/tokens --url https://mcp.notion.com/mcp
+uv run bufferstop --sign-in ~/.bufferstop/tokens --url https://mcp.notion.com/mcp --policy policy.yaml
+```
+
+- The agent never gets the token, and the gateway renews it. The gateway itself never opens a sign-in
+  page. If the sign-in ends, calls fail and its log says that you need to sign in again.
+- The tokens are not encrypted. On Linux and macOS only your user can read the file, but an agent that
+  runs commands as you could too, and could then go around the gateway.
+- A server that only accepts programs registered with it beforehand does not work this way. Use a token
+  if it offers one.
+
 To let the agent connect over HTTP too, set `BUFFERSTOP_AGENT_TOKEN` (32 characters or more) and add
 `--listen 8900`. The agent then connects to `http://127.0.0.1:8900/mcp` with that bearer token. Only
 this machine can connect.
@@ -139,10 +154,13 @@ servers:
   crm:
     url: https://crm.example.com/mcp
     token_env: CRM_TOKEN    # like --url-token-env
+  wiki:
+    url: https://mcp.notion.com/mcp
+    sign_in: true           # with --sign-in FOLDER on the command line
 ```
 
 ```bash
-uv run bufferstop --policy policy.yaml --servers servers.yaml
+uv run bufferstop --policy policy.yaml --servers servers.yaml --sign-in ~/.bufferstop/tokens
 ```
 
 - The agent and the policy know each tool by its server, two underscores and its own name, such as
@@ -740,6 +758,7 @@ bufferstop/
 ├── src/bufferstop/
 │   ├── main.py            # Command line
 │   ├── servers.py         # Which tool servers to start or connect to
+│   ├── sign_in.py         # Browser sign-in to hosted tool servers
 │   ├── models.py          # Shared types: Action, Label, ToolCall, Decision
 │   ├── policy/            # YAML format, drafts, decision engine and tool call chains
 │   ├── proxy/             # MCP proxy and tool lock
@@ -786,6 +805,7 @@ Planned: Docker files.
 - [x] **5f. Tamper-evident log:** linked entries and a command that checks them
 - [x] **5g. Monitoring:** log entries as OpenTelemetry logs
 - [x] **5h. Named agents:** which agent made a call, with a token for each
+- [x] **5i. Browser sign-in** for hosted tool servers that give out no token
 - [x] **6a. Process sandbox** for tool servers on Linux
 - [x] **6b. Single file to install**
 - [x] **7. Demos:** the five scenarios below, with a [video](docs/demo.mp4)
