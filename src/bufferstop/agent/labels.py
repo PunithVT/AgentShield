@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from bufferstop.agent.shell import reaches_network
+from bufferstop.agent.shell import reaches_network, without_local_reads
 from bufferstop.models import Label
 from bufferstop.policy.destinations import is_trusted
 from bufferstop.policy.schema import AgentToolsRule
@@ -11,6 +11,7 @@ _NOTHING: frozenset[Label] = frozenset()
 # A tool that is not known here may be new, so nothing good is assumed about it.
 _ANYTHING = frozenset({Label.UNTRUSTED, Label.PRIVATE, Label.EXTERNAL})
 _PRIVATE = frozenset({Label.PRIVATE})
+_LOCAL_SERVER = frozenset({Label.UNTRUSTED, Label.PRIVATE})
 _SHELLS = frozenset({"Bash", "Monitor", "PowerShell"})
 WRITES_FILES = frozenset({"Edit", "MultiEdit", "NotebookEdit", "Write"})
 _KNOWN: dict[str, frozenset[Label]] = {
@@ -59,9 +60,12 @@ def labels_of(tool: str, arguments: dict[str, Any], rule: AgentToolsRule) -> fro
             return rule.labels[name]
     if tool in _SHELLS:
         command = arguments.get("command")
-        if isinstance(command, str) and not reaches_network(command):
+        if not isinstance(command, str):
+            return _ANYTHING
+        if not reaches_network(command):
             return _PRIVATE
-        return _ANYTHING
+        # What a server on this computer returns may still come from elsewhere.
+        return _ANYTHING if reaches_network(without_local_reads(command)) else _LOCAL_SERVER
     if tool == "WebFetch" and is_trusted(arguments.get("url"), rule.trusted_sites):
         return _NOTHING
     return _KNOWN.get(tool, _ANYTHING)

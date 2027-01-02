@@ -53,10 +53,42 @@ _HINT = re.compile(
     r"|\bInvoke-(?:WebRequest|RestMethod)\b|\b(?:iwr|irm)\b|\bNet\.(?:WebClient|Sockets|Http)\b"
     r"|\bStart-BitsTransfer\b|\bbitsadmin\b|\bcertutil\b.*urlcache|\bResolve-DnsName\b"
     # The real command is hidden.
-    r"|\beval\b|\bbase64\s+(?:-d|-D|--decode)|\bxxd\s+-\w*r"
+    r"|(?<![\w.-])eval(?![\w.-])|\bbase64\s+(?:-d|-D|--decode)|\bxxd\s+-\w*r"
     r"|\b(?:powershell|pwsh)(?:\.exe)?\b.*\s[-/]e(?:c|nc\w*)?\s",
     re.IGNORECASE,
 )
+
+# Reading from a server on this computer, such as the one under development. Each part of the
+# call must be known: an argument that is not could name another host.
+_GAP = r"[ \t]+"
+_TEXT = r"""(?:"(?:[^"$`\\]|\\[^"$`])*"|'[^']*'|[\w./:%=~+-]+)"""
+_PAGE = r"https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?\#][\w./?=\#~+,@-]*)?"
+_LOCAL_URL = rf"""(?:{_PAGE}|'{_PAGE}'|"{_PAGE}")"""
+_TO_FILE = r"\d?>>?[ \t]*(?:&\d|[\w./~-]+)"
+_CURL = (
+    rf"curl(?:{_GAP}(?:{_LOCAL_URL}|{_TO_FILE}|-[fiIkLsSv]+"
+    r"|--(?:fail|head|include|location|show-error|silent|verbose)"
+    rf"|(?:-[fiIkLsSv]*[Hmow]|--(?:header|max-time|output|write-out)){_GAP}{_TEXT}))+"
+)
+_POWERSHELL = (
+    rf"(?i:(?:Invoke-(?:WebRequest|RestMethod)|iwr|irm)(?:{_GAP}(?:(?:-Uri{_GAP})?{_LOCAL_URL}"
+    rf"|{_TO_FILE}|-UseBasicParsing|-SkipHttpErrorCheck|-(?:TimeoutSec|ErrorAction){_GAP}\w+))+)"
+)
+_LOCAL_READ = re.compile(
+    # It must be a command of its own: `xargs curl` adds arguments that are not seen here.
+    r"(?P<before>(?:^|(?<!\\)[;&|\n({])[ \t]*(?:\$\w+[ \t]*=[ \t]*\(?)?"
+    r"(?:(?:do|if|then|until|while|!|timeout[ \t]+\d+)[ \t]+)*)"
+    rf"(?:{_CURL}|{_POWERSHELL})(?=[ \t]*(?:$|[;|\n)}}]|&(?!>)))"
+)
+# These can send a call for this computer elsewhere.
+_REDIRECTED = re.compile(r"_proxy\b|curl_home|curlrc", re.IGNORECASE)
+
+
+def without_local_reads(command: str) -> str:
+    """Leave out the calls that only read from a server on this computer."""
+    if _REDIRECTED.search(command):
+        return command
+    return _LOCAL_READ.sub(r"\g<before>:", command.replace("\\\n", " "))
 
 
 def reaches_network(command: str) -> bool:

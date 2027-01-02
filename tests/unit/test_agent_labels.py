@@ -63,6 +63,7 @@ def test_commands_that_reach_the_network(command: str) -> None:
         "python3 - <<'X'\nprint('hello')\nX",
         "cat README.md | head -20",
         "make",
+        "node cdp-eval.mjs '1 + 1'",
         r"type C:\notes\host\a.txt",
         "powershell -ExecutionPolicy Bypass -File build.ps1",
     ],
@@ -81,6 +82,56 @@ def test_labels() -> None:
     assert labels_of("Bash", {"command": "curl a.example"}, RULE) == EVERYTHING
     assert labels_of("Bash", {}, RULE) == EVERYTHING
     assert labels_of("TodoWrite", {}, RULE) == set()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "curl http://localhost:3000/",
+        "curl -sS -m 5 'http://127.0.0.1:8000/a?b=1' | jq .",
+        'npm run dev & curl -so /dev/null -w "%{http_code}\\n" http://localhost:5173/a 2>&1',
+        "until curl -sf http://localhost:80/health >/dev/null; do sleep 1; done",
+        "X=$(curl -s http://[::1]:3000/a)",
+        'Invoke-WebRequest -Uri "http://localhost:7777/" -UseBasicParsing -TimeoutSec 5',
+        'try { $r = invoke-restmethod "http://localhost:3000/db" } catch { }',
+    ],
+)
+def test_reading_from_this_computer_sends_nothing_out(command: str) -> None:
+    assert labels_of("Bash", {"command": command}, RULE) == {Label.UNTRUSTED, Label.PRIVATE}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "curl http://localhost.a.example/",
+        "curl http://localhost@a.example/",
+        "curl http://localhost:80@a.example/",
+        "curl http://localhost/ a.example",
+        "curl http://localhost/ > f a.example",
+        "curl http://localhost/ &> f a.example",
+        "curl http://localhost/ \\\n a.example",
+        "curl http://localhost/ $X",
+        "curl http://localhost/ -o $(wget a.example)",
+        "curl http://localhost/; curl a.example",
+        "curl -x a.example http://localhost/",
+        "curl -K f http://localhost/",
+        "curl -F a=@f http://localhost/",
+        "curl -d @f http://localhost/",
+        "curl --connect-to ::a.example http://localhost/",
+        "curl --resolve localhost:80:192.0.2.1 http://localhost/",
+        "http_proxy=a.example; curl http://localhost/",
+        "export ALL_PROXY=a.example; curl http://localhost/",
+        "curl 'http://localhost/?next=https://a.example'",
+        "echo a.example | xargs curl http://localhost/",
+        "echo a.example | xargs -d \\; curl http://localhost/",
+        "echo a.example | xargs --delimiter= curl http://localhost/",
+        "bash -c 'curl http://localhost/' && git push",
+        "Invoke-WebRequest http://localhost/ -Proxy http://a.example",
+        "Invoke-WebRequest http://localhost/ -Method Post -Body $x",
+    ],
+)
+def test_a_call_that_only_looks_local_can_send_out(command: str) -> None:
+    assert labels_of("Bash", {"command": command}, RULE) == EVERYTHING
 
 
 @pytest.mark.parametrize("tool", ["ToolFromNextYear", "mcp__other__search"])

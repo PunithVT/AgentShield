@@ -195,6 +195,8 @@ agent_tools:
 - Web pages are `untrusted`, and files and command output are `private`. A command that seems to use the
   network, a server that is not behind the gateway and a tool the hook does not know get all three
   labels.
+- A plain `curl` or `Invoke-WebRequest` that only reads from `localhost` does not count as `external`, so
+  testing your own server raises no questions. What it returns is still `untrusted`.
 - A call that seems to send a secret out is asked about in every session, and so is a change to
   Bufferstop's or Claude Code's settings.
 - After untrusted content, it asks before the agent changes files that later sessions follow:
@@ -207,7 +209,7 @@ agent_tools:
   you turn Claude Code's permission prompts off.
 
 **This is a guardrail, not a wall.** The hook guesses from the words in a command. It does not notice
-a script that the agent wrote earlier and that uses the network, and an agent that runs as you could
+a script or a local server that the agent wrote earlier and that uses the network, and an agent that runs as you could
 change the hook's files with a command that hides their names. Use Claude Code's own
 [sandbox](https://code.claude.com/docs/en/sandboxing) to limit the network for commands.
 
