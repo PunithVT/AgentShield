@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import shlex
 import sys
 from pathlib import Path
@@ -28,6 +29,8 @@ from bufferstop.tokens import ConfigError
 AUDIT_LOG = "hook-audit.jsonl"
 _EVENTS = ("SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure")
 _TIMEOUT = 30
+_HOMES = ("~", "$HOME", "${HOME}", "$env:USERPROFILE", "${env:USERPROFILE}", "%USERPROFILE%")
+_SLASHES = re.compile(r"[\\/]+")
 _ALLOWED = Decision(action=Action.ALLOW, rule="tool_allowed", reason="Nothing speaks against it.")
 _STOPPED = Decision(
     action=Action.DENY, rule="stopped", reason="A person has stopped all tool calls."
@@ -151,7 +154,7 @@ class Hook:
         command = call.arguments.get("command")
         # Reading them is harmless, but telling reading from writing in a command is not reliable.
         return isinstance(command, str) and any(
-            name in command for kept in self._protected for name in _names_of(kept)
+            name in _plain(command) for kept in self._protected for name in _names_of(kept)
         )
 
 
@@ -168,8 +171,15 @@ def _names_of(path: Path) -> list[str]:
     names = [str(path), f"{path.parent.name}/{path.name}"]
     home = Path.home().resolve()
     if path.is_relative_to(home):
-        names += [f"{start}/{path.relative_to(home)}" for start in ("~", "$HOME", "${HOME}")]
-    return names
+        names += [f"{start}/{path.relative_to(home)}" for start in _HOMES]
+    if path.drive:  # Git Bash writes C:\Users as /c/Users.
+        names.append(f"/{path.drive.rstrip(':')}/{path.relative_to(path.anchor)}")
+    return [_plain(name) for name in names]
+
+
+def _plain(text: str) -> str:
+    """One way to write a path, as Windows has several. Case does not matter there or on macOS."""
+    return _SLASHES.sub("/", text).casefold()
 
 
 def _answer(decision: Decision) -> dict[str, Any] | None:
@@ -191,7 +201,12 @@ def _say(decision: str, reason: str) -> dict[str, Any]:
 def _settings(command: list[str]) -> dict[str, Any]:
     hook: dict[str, Any] = {
         "type": "command",
-        "command": shlex.join(command),
+        # On Windows, which shell would run it depends on what is installed, so none is used.
+        **(
+            {"command": command[0], "args": command[1:]}
+            if sys.platform == "win32"
+            else {"command": shlex.join(command)}
+        ),
         "timeout": _TIMEOUT,
         "onFailure": "block",
     }
@@ -250,6 +265,12 @@ def _print_settings(args: argparse.Namespace, program: list[str]) -> None:
     print(json.dumps(_settings(command), indent=2))
 
 
+def _own_path() -> str:
+    path = Path(sys.argv[0]).resolve()
+    # Windows starters leave the ending out, but Claude Code needs it.
+    return str(path.with_suffix(".exe") if sys.platform == "win32" and not path.suffix else path)
+
+
 def _protected(args: argparse.Namespace) -> tuple[Path, ...]:
     folders = {Path.home(), Path(os.environ.get("CLAUDE_PROJECT_DIR") or ".").resolve()}
     paths = [args.policy, args.memory, args.stop_file]
@@ -265,7 +286,7 @@ def main(argv: list[str] | None = None, program: list[str] | None = None) -> int
     args = _parse_args(argv)
     if args.settings:
         try:
-            _print_settings(args, program or [str(Path(sys.argv[0]).resolve())])
+            _print_settings(args, program or [_own_path()])
         except PolicyError as exc:
             print(f"bufferstop-hook: {exc}", file=sys.stderr)
             return 2

@@ -2,10 +2,12 @@
 
 import asyncio
 import codecs
+import errno
 import hmac
 import logging
 import os
 import re
+import shutil
 import site
 import socket
 import sys
@@ -101,6 +103,7 @@ async def _connect(name: str, config: ServerConfig, asks: bool) -> AsyncIterator
         command = list(config.command)
         if config.sandbox is not None:
             command = config.sandbox.wrap(command)
+        _check_program(command[0])
         server = StdioServerParameters(
             command=command[0],
             args=command[1:],
@@ -358,7 +361,7 @@ async def serve_agent(proxy: Server[Any], port: int | None) -> None:
         proxy.streamable_http_app(host=LOOPBACK), read_token(os.environ, AGENT_TOKEN)
     )
     # Bound here, so that a port in use is an ordinary error.
-    with socket.create_server((LOOPBACK, port)) as listener:
+    with _listen(port) as listener:
         config = uvicorn.Config(
             app,
             log_level="warning",
@@ -367,6 +370,21 @@ async def serve_agent(proxy: Server[Any], port: int | None) -> None:
             timeout_graceful_shutdown=5,
         )
         await uvicorn.Server(config).serve(sockets=[listener])
+
+
+def _listen(port: int) -> socket.socket:
+    try:
+        return socket.create_server((LOOPBACK, port))
+    except OSError as exc:
+        if exc.errno == errno.EADDRINUSE:  # Windows says it in other words.
+            raise OSError(exc.errno, f"port {port} is already in use") from None
+        raise
+
+
+def _check_program(program: str) -> None:
+    """Windows does not say which program it could not find."""
+    if sys.platform == "win32" and shutil.which(program) is None:
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), program)
 
 
 class RequireToken:

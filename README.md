@@ -172,7 +172,8 @@ shares one memory with the gateway:
    Use `uv run` before both commands in a source checkout, and `bufferstop hook` with the single file.
    Without a gateway, leave `--gateway` out. The hook then covers Claude Code's own tools alone.
 
-It needs Claude Code 2.1.295 or later on Linux or macOS. Older versions let a call through when a
+It needs Claude Code 2.1.295 or later. On Windows, the hook's own tests pass, but it has not been tried
+inside Claude Code there yet. Older versions let a call through when a
 hook fails. With `--memory`, the gateway blocks every call that the hook did not announce, so a
 missing hook is noticed at once.
 
@@ -409,11 +410,12 @@ To notice later if the newest entries are removed, keep this checkpoint elsewher
 - **Keep checkpoints** on another machine, and pass one later with `--checkpoint NUMBER:HASH`. A log
   without its newest entries still looks correct, so only this shows that they were removed.
 - A gateway also blocks all calls if its log file is deleted, replaced or shortened while it runs.
-  Renaming it is fine. The gateway keeps writing to the renamed file until it restarts.
+  Renaming it is fine. The gateway keeps writing to the renamed file until it restarts. Windows
+  refuses to delete or rename the file while a gateway has it open.
 - A new key needs a new file or database. So does a log file from before this check existed.
 - The log of [the hook](#cover-claude-codes-own-tools) never uses the key, because the agent could read
   it. Check `hook-audit.jsonl` without the key set.
-- On Windows, give each gateway its own file. Elsewhere, several can share one.
+- Several gateways can share one file.
 
 This shows that a log was changed, but does not prevent it. It does not help against someone who has
 the key or controls the gateway, because they can write false entries.

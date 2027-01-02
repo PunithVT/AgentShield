@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -125,7 +126,14 @@ def test_running_gateway_notices_changes(path: Path, harm: Callable[[Path], obje
         log = JsonlAuditLog(path, "s", key=KEY)
         await write(log, "a", "b")
         path.with_suffix(".copy").write_bytes(path.read_bytes())
-        harm(path)
+        try:
+            harm(path)
+        except PermissionError:  # Windows protects an open file from being deleted or replaced.
+            assert sys.platform == "win32"
+            await write(log, "c")
+            log.close()
+            assert "Entries checked: 3." in verify_file(path, KEY)
+            return
         with pytest.raises(LogChangedError):
             await write(log, "c")
         log.close()
@@ -137,12 +145,17 @@ def test_a_moved_log_is_still_written(path: Path) -> None:
     async def go() -> None:
         log = JsonlAuditLog(path, "s", key=KEY)
         await write(log, "a")
-        path.rename(path.with_suffix(".old"))
+        if sys.platform == "win32":  # It keeps an open file where it is.
+            with pytest.raises(PermissionError):
+                path.rename(moved)
+        else:
+            path.rename(moved)
         await write(log, "b")
         log.close()
 
+    moved = path.with_suffix(".old")
     asyncio.run(go())
-    assert "Entries checked: 2." in verify_file(path.with_suffix(".old"), KEY)
+    assert "Entries checked: 2." in verify_file(moved if moved.exists() else path, KEY)
 
 
 @pytest.mark.parametrize("content", [b'{"tool": "old"}\n', b"text", b"\n", b"[" * 100_000])
