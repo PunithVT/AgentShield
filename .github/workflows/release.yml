@@ -1,4 +1,4 @@
-# Publishes the single-file program when a version tag is pushed, such as v0.1.0.
+# Publishes the packaged program when a version tag is pushed, such as v0.1.0.
 name: Release
 on:
   push:
