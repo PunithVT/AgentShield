@@ -66,6 +66,9 @@ needs_sandbox = pytest.mark.skipif(
     reason="bubblewrap does not work here",
 )
 
+# It is made for Linux paths and links. On Windows, asking for it is refused.
+not_windows = pytest.mark.skipif(sys.platform == "win32", reason="the sandbox needs Linux")
+
 
 def probe(sandbox: Sandbox, port: int, *paths: Path) -> dict[str, Any]:
     allowed = Sandbox(
@@ -163,6 +166,7 @@ sys.stderr.write("empty " + attempt(lambda: os.truncate("/proc/self/fd/2", 0)) +
 @pytest.mark.parametrize(
     "name", ["policy.yaml", "tools.lock.json", "STOP", "bufferstop-audit.jsonl"]
 )
+@not_windows
 def test_server_must_not_be_able_to_change_the_gateways_files(tmp_path: Path, name: str) -> None:
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "bwrap").touch(mode=0o755)
@@ -190,6 +194,7 @@ def test_server_must_not_be_able_to_change_the_gateways_files(tmp_path: Path, na
     assert done.returncode == 2 and "must not include" in done.stderr and name in done.stderr
 
 
+@not_windows
 def test_folder_inside_a_writable_one_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -210,6 +215,7 @@ def test_folder_inside_a_writable_one_is_refused(
         Sandbox(read=(inner,), write=(outer,)).wrap(["server"])
 
 
+@not_windows
 def test_link_that_the_server_can_change_is_found(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -245,6 +251,7 @@ def check(folder: Path, policy: Path = Path("/nowhere/policy.yaml")) -> None:
     check_servers({ONLY_SERVER: server}, [policy])
 
 
+@not_windows
 def test_server_must_not_be_able_to_replace_bwrap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -273,6 +280,7 @@ def test_server_must_not_be_able_to_change_imported_code(
         check(tmp_path)
 
 
+@not_windows
 def test_server_must_not_be_able_to_add_code_for_the_next_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -306,6 +314,7 @@ def test_server_must_not_be_able_to_add_code_for_the_next_start(
                 check(tmp_path / "lib")
 
 
+@not_windows
 def test_hard_link_to_a_file_of_the_gateway_is_found(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -327,6 +336,7 @@ def test_hard_link_to_a_file_of_the_gateway_is_found(
         link.unlink()
 
 
+@not_windows
 def test_server_must_not_be_able_to_change_python(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -351,6 +361,7 @@ def test_sandbox_is_required_once_asked_for(monkeypatch: pytest.MonkeyPatch) -> 
         Sandbox().wrap(["server"])
 
 
+@not_windows
 def test_bad_paths_are_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/bwrap")
     (tmp_path / "root").symlink_to("/")

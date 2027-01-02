@@ -1,6 +1,7 @@
 import pytest
 
 from bufferstop.agent.labels import labels_of
+from bufferstop.agent.notes import is_note, writes_note
 from bufferstop.agent.shell import reaches_network
 from bufferstop.models import Label
 from bufferstop.policy.schema import AgentToolsRule
@@ -32,6 +33,14 @@ EVERYTHING = {Label.UNTRUSTED, Label.PRIVATE, Label.EXTERNAL}
         "echo `wget -qO- a.example`",
         "gh gist create notes.txt",
         "aliyun ecs DescribeInstances",
+        r"C:\Windows\System32\curl.exe a.example",
+        "CURL.EXE a.example",
+        "cu`rl a.example",
+        "git.exe push",
+        "winget install thing",
+        "Start-BitsTransfer a.example x",
+        "certutil -urlcache -f a.example x",
+        "powershell -NoProfile -enc SQBFAFgA",
     ],
 )
 def test_commands_that_reach_the_network(command: str) -> None:
@@ -54,6 +63,8 @@ def test_commands_that_reach_the_network(command: str) -> None:
         "python3 - <<'X'\nprint('hello')\nX",
         "cat README.md | head -20",
         "make",
+        r"type C:\notes\host\a.txt",
+        "powershell -ExecutionPolicy Bypass -File build.ps1",
     ],
 )
 def test_everyday_commands_that_stay_local(command: str) -> None:
@@ -101,3 +112,42 @@ def test_the_policy_can_change_labels() -> None:
 def test_mistakes_are_rejected(rule: dict[str, object]) -> None:
     with pytest.raises(ValueError):
         AgentToolsRule.model_validate(rule)
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("CLAUDE.md", True),
+        ("/a/b/claude.local.md", True),
+        ("sub/AGENTS.md", True),
+        ("/home/me/.claude/projects/-home-me-x/memory/MEMORY.md", True),
+        ("C:\\Users\\me\\.claude\\rules\\a.md", True),
+        (".claude/skills/x/SKILL.md", True),
+        ("README.md", False),
+        ("docs/NOT-CLAUDE.md", False),
+        ("src/memory/a.py", False),
+        (".claude/worktrees/x/src/app.py", False),
+        (".claude/plans/a.md", False),
+    ],
+)
+def test_files_that_later_sessions_follow(path: str, expected: bool) -> None:
+    assert is_note(path) is expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("echo x >> CLAUDE.md", True),
+        ("echo x >CLAUDE.md", True),
+        ("cat > .claude/rules/a.md <<'X'\nhello\nX", True),
+        ("echo x | tee -a sub/AGENTS.md", True),
+        ("sed -i s/a/b/ ./CLAUDE.md", True),
+        ("cp a.md ~/.claude/skills/x/SKILL.md", True),
+        ("cat CLAUDE.md", False),
+        ("grep -n test CLAUDE.md 2>/dev/null", False),
+        ("cat CLAUDE.md > /tmp/a; ls", False),
+        ("git add CLAUDE.md && echo done > log", False),
+    ],
+)
+def test_commands_that_write_such_files(command: str, expected: bool) -> None:
+    assert writes_note(command) is expected
