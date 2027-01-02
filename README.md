@@ -48,10 +48,19 @@ Review the file, above all the lines marked `CHECK`. The labels are guesses from
 tools and their arguments. Where a name leaves doubt the draft is strict, so expect to loosen it. A
 server can choose misleading names, so a draft is no proof that a tool is harmless.
 
-Two widely used servers get labels that were chosen by reading what their tools do:
-`npx @playwright/mcp --isolated` and `npx @modelcontextprotocol/server-filesystem`. Bufferstop goes by
-the command you type, not by what the server says. Without `--isolated`, the browser may be signed in
-to your accounts, so the draft stays strict.
+Five widely used servers get labels that were chosen by reading what their tools do. Bufferstop goes by
+the command you type, not by what the server says:
+
+| Command | What the draft allows |
+| --- | --- |
+| `npx @playwright/mcp --isolated` | Ordinary browsing |
+| `npx chrome-devtools-mcp --isolated --no-file-navigations` | Ordinary browsing and debugging |
+| `npx @upstash/context7-mcp` | Looking up documentation, without an API key |
+| `npx @notionhq/notion-mcp-server` | Reading. Every change needs approval |
+| `npx @modelcontextprotocol/server-filesystem` | Reading. Changing a file needs approval |
+
+Without `--isolated`, a browser may be signed in to your accounts, so the draft stays strict. Without
+`--no-file-navigations`, Chrome DevTools also opens files on your computer.
 
 Then put the gateway in front of your agent with `--watch` and work as usual. It logs what the
 policy would do and does not block anything:
