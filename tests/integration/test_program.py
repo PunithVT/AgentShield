@@ -18,18 +18,23 @@ from mcp import Client, StdioServerParameters
 PROGRAM = os.environ.get("BUFFERSTOP_TEST_PROGRAM", "")
 pytestmark = pytest.mark.skipif(not PROGRAM, reason="BUFFERSTOP_TEST_PROGRAM is not set")
 POLICY = str(ROOT / "policies/default.yaml")
+TEMPORARY = ("TMPDIR", "TMP", "TEMP")  # Windows uses one of the last two.
 LIBRARIES = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
 
 
 def test_serves_the_page(tmp_path: Path) -> None:
     env = os.environ | {
-        "TMPDIR": str(tmp_path),
+        **dict.fromkeys(TEMPORARY, str(tmp_path)),
         "BUFFERSTOP_DATABASE_URL": f"sqlite:///{tmp_path / 'page.db'}",
         "BUFFERSTOP_GATEWAY_TOKEN": GATEWAY,
         "BUFFERSTOP_OPERATOR_TOKEN": OPERATOR,
     }
     server = subprocess.Popen(  # noqa: S603
-        [PROGRAM, "api", "--migrate", "--port", "0"], env=env, stderr=subprocess.PIPE, text=True
+        [PROGRAM, "api", "--migrate", "--port", "0"],
+        env=env,
+        stderr=subprocess.PIPE,
+        text=True,
+        creationflags=0 if sys.platform != "win32" else subprocess.CREATE_NEW_PROCESS_GROUP,
     )
     assert server.stderr is not None
     try:
@@ -40,7 +45,7 @@ def test_serves_the_page(tmp_path: Path) -> None:
         script = page.text.split('src="')[1].split('"')[0]
         assert httpx2.get(url + script, trust_env=False).status_code == 200
     finally:
-        server.send_signal(signal.SIGTERM)
+        server.send_signal(signal.SIGTERM if sys.platform != "win32" else signal.CTRL_BREAK_EVENT)
         server.communicate(timeout=10)
     assert not list(tmp_path.glob("_MEI*")), "the unpacked files were left behind"
 
@@ -96,7 +101,7 @@ def test_sandbox_cannot_change_the_program(tmp_path: Path) -> None:
 def test_ends_when_the_agent_leaves(tmp_path: Path) -> None:
     command = [PROGRAM, "--policy", POLICY, "--audit-log", tmp_path / "audit.jsonl"]
     command += ["--", sys.executable, ROOT / "examples/demo_tools/server.py"]
-    env = os.environ | {"TMPDIR": str(tmp_path)}
+    env = os.environ | dict.fromkeys(TEMPORARY, str(tmp_path))
     gateway = subprocess.Popen(  # noqa: S603
         command, env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL
     )
@@ -112,7 +117,7 @@ def test_runs_the_hook(tmp_path: Path) -> None:
     settings = subprocess.run(  # noqa: S603
         [PROGRAM, "hook", *options, "--settings"], capture_output=True, text=True, check=True
     )
-    command = json.loads(settings.stdout)["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    hook = json.loads(settings.stdout)["hooks"]["PreToolUse"][0]["hooks"][0]
     event = {
         "hook_event_name": "PreToolUse",
         "session_id": "without-a-record",
@@ -121,7 +126,11 @@ def test_runs_the_hook(tmp_path: Path) -> None:
         "tool_use_id": "toolu_1",
     }
     done = subprocess.run(  # noqa: S603
-        shlex.split(command), input=json.dumps(event), capture_output=True, text=True, check=True
+        [hook["command"], *hook["args"]] if "args" in hook else shlex.split(hook["command"]),
+        input=json.dumps(event),
+        capture_output=True,
+        text=True,
+        check=True,
     )
     answer = json.loads(done.stdout)["hookSpecificOutput"]
     assert answer["permissionDecision"] == "ask"

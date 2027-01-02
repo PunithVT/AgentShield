@@ -177,8 +177,7 @@ shares one memory with the gateway:
    Use `uv run` before both commands in a source checkout, and `bufferstop hook` with the single file.
    Without a gateway, leave `--gateway` out. The hook then covers Claude Code's own tools alone.
 
-It needs Claude Code 2.1.295 or later. On Windows, the hook's own tests pass, but it has not been tried
-inside Claude Code there yet. Older versions let a call through when a
+It needs Claude Code 2.1.295 or later. Older versions let a call through when a
 hook fails. With `--memory`, the gateway blocks every call that the hook did not announce, so a
 missing hook is noticed at once.
 
@@ -328,11 +327,21 @@ Use `bufferstop` as above, and `bufferstop api` in place of `bufferstop-api`:
 ./bufferstop api --migrate   # with the two tokens in its environment
 ```
 
+On Windows, in PowerShell, it is a folder instead of one file:
+
+```powershell
+curl.exe -fLO https://github.com/PunithVT/bufferstop/releases/download/v0.1.0/bufferstop-windows-x86_64.zip
+Expand-Archive bufferstop-windows-x86_64.zip .
+.\bufferstop\bufferstop.exe --policy policy.yaml -- your-server-command
+```
+
 - Linux needs glibc 2.34 or later, as in Ubuntu 22.04, Debian 12 and RHEL 9. On a Mac it needs an
   Apple processor. The program is not signed, so macOS blocks it if a browser downloaded it; `curl`
   avoids that.
-- Each start unpacks about 80 MB into the temporary folder and removes it at the end. If that folder
-  does not allow programs to run, set `TMPDIR` to one that does.
+- Each start of the single file unpacks about 80 MB into the temporary folder and removes it at the
+  end. If that folder does not allow programs to run, set `TMPDIR` to one that does.
+- The unpacking makes [the hook](#cover-claude-codes-own-tools) slower. It runs before and after each
+  tool call, and took 0.8 seconds each time on a Linux test machine, against 0.3 from a source checkout.
 
 To build it yourself, from a source checkout:
 
