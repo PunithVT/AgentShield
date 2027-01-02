@@ -7,12 +7,14 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import shlex
 import sys
 from pathlib import Path
 from typing import Any
 
 from bufferstop.agent.labels import WRITES_FILES, labels_of
+from bufferstop.agent.notes import is_note, writes_note
 from bufferstop.audit.log import AuditLog, JsonlAuditLog
 from bufferstop.detectors import Category, find_in_value
 from bufferstop.detectors.classifier import looks_like_injection
@@ -20,13 +22,15 @@ from bufferstop.detectors.injection import find_injection_in_value
 from bufferstop.detectors.scan import SECRET_KINDS
 from bufferstop.models import Action, Decision, Label, ToolCall
 from bufferstop.policy import InjectionAction, Policy, PolicyError, load_policy
-from bufferstop.shared import REMEMBERED, SharedMemory
+from bufferstop.shared import SharedMemory
 from bufferstop.stop import StopFile
 from bufferstop.tokens import ConfigError
 
 AUDIT_LOG = "hook-audit.jsonl"
 _EVENTS = ("SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure")
 _TIMEOUT = 30
+_HOMES = ("~", "$HOME", "${HOME}", "$env:USERPROFILE", "${env:USERPROFILE}", "%USERPROFILE%")
+_SLASHES = re.compile(r"[\\/]+")
 _ALLOWED = Decision(action=Action.ALLOW, rule="tool_allowed", reason="Nothing speaks against it.")
 _STOPPED = Decision(
     action=Action.DENY, rule="stopped", reason="A person has stopped all tool calls."
@@ -94,6 +98,12 @@ class Hook:
         if self._touches_protected(call, event):
             rule = "protected_file"
             reasons.append("The call names a file that Bufferstop itself depends on.")
+        if Label.UNTRUSTED in seen and _changes_notes(call):
+            rule = rule or "notes_after_untrusted"
+            reasons.append(
+                "This session has handled untrusted content, and this file gives instructions to "
+                "later sessions."
+            )
         if Label.EXTERNAL in labels:
             secrets = self._policy.detection.secrets.in_arguments is not Action.ALLOW
             found = find_in_value(call.arguments, SECRET_KINDS) if secrets else frozenset()
@@ -101,11 +111,12 @@ class Hook:
                 rule = rule or f"{Category.SECRETS}_in_arguments"
                 listed = ", ".join(sorted(found))
                 reasons.append(f"The call may send a secret out: {listed}.")
-            if seen >= REMEMBERED:
+            # The command's own private data can leave in the same call, as with `git push`.
+            if Label.UNTRUSTED in seen and Label.PRIVATE in seen | labels:
                 rule = rule or "data_flow"
                 reasons.append(
-                    "This session has handled untrusted content and private data, and this call "
-                    "can send data out."
+                    "This session has handled untrusted content, and this call can send private "
+                    "data out."
                 )
         if not reasons:
             return _ALLOWED
@@ -143,8 +154,16 @@ class Hook:
         command = call.arguments.get("command")
         # Reading them is harmless, but telling reading from writing in a command is not reliable.
         return isinstance(command, str) and any(
-            name in command for kept in self._protected for name in _names_of(kept)
+            name in _plain(command) for kept in self._protected for name in _names_of(kept)
         )
+
+
+def _changes_notes(call: ToolCall) -> bool:
+    if call.name in WRITES_FILES:
+        path = call.arguments.get("file_path")
+        return isinstance(path, str) and is_note(path)
+    command = call.arguments.get("command")
+    return isinstance(command, str) and writes_note(command)
 
 
 def _names_of(path: Path) -> list[str]:
@@ -152,8 +171,15 @@ def _names_of(path: Path) -> list[str]:
     names = [str(path), f"{path.parent.name}/{path.name}"]
     home = Path.home().resolve()
     if path.is_relative_to(home):
-        names += [f"{start}/{path.relative_to(home)}" for start in ("~", "$HOME", "${HOME}")]
-    return names
+        names += [f"{start}/{path.relative_to(home)}" for start in _HOMES]
+    if path.drive:  # Git Bash writes C:\Users as /c/Users.
+        names.append(f"/{path.drive.rstrip(':')}/{path.relative_to(path.anchor)}")
+    return [_plain(name) for name in names]
+
+
+def _plain(text: str) -> str:
+    """One way to write a path, as Windows has several. Case does not matter there or on macOS."""
+    return _SLASHES.sub("/", text).casefold()
 
 
 def _answer(decision: Decision) -> dict[str, Any] | None:
@@ -175,7 +201,12 @@ def _say(decision: str, reason: str) -> dict[str, Any]:
 def _settings(command: list[str]) -> dict[str, Any]:
     hook: dict[str, Any] = {
         "type": "command",
-        "command": shlex.join(command),
+        # On Windows, which shell would run it depends on what is installed, so none is used.
+        **(
+            {"command": command[0], "args": command[1:]}
+            if sys.platform == "win32"
+            else {"command": shlex.join(command)}
+        ),
         "timeout": _TIMEOUT,
         "onFailure": "block",
     }
@@ -234,6 +265,12 @@ def _print_settings(args: argparse.Namespace, program: list[str]) -> None:
     print(json.dumps(_settings(command), indent=2))
 
 
+def _own_path() -> str:
+    path = Path(sys.argv[0]).resolve()
+    # Windows starters leave the ending out, but Claude Code needs it.
+    return str(path.with_suffix(".exe") if sys.platform == "win32" and not path.suffix else path)
+
+
 def _protected(args: argparse.Namespace) -> tuple[Path, ...]:
     folders = {Path.home(), Path(os.environ.get("CLAUDE_PROJECT_DIR") or ".").resolve()}
     paths = [args.policy, args.memory, args.stop_file]
@@ -249,7 +286,7 @@ def main(argv: list[str] | None = None, program: list[str] | None = None) -> int
     args = _parse_args(argv)
     if args.settings:
         try:
-            _print_settings(args, program or [str(Path(sys.argv[0]).resolve())])
+            _print_settings(args, program or [_own_path()])
         except PolicyError as exc:
             print(f"bufferstop-hook: {exc}", file=sys.stderr)
             return 2

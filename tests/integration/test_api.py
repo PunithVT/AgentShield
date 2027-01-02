@@ -3,6 +3,7 @@
 import json
 import sqlite3
 import stat
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -364,7 +365,8 @@ def test_migrations_match_the_models(
 def test_sqlite_file_is_private_and_erased(tmp_path: Path) -> None:
     path = tmp_path / "private.db"
     migrate(f"sqlite:///{path}")
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    if sys.platform != "win32":  # There, the folder decides who can read a file.
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
     app = create_app(Settings(GATEWAY, OPERATOR, f"sqlite:///{path}"))
     api = TestClient(app)
     approval_id = ask(api, arguments="secret-x" * 1000)
