@@ -26,6 +26,7 @@ from bufferstop.policy import InjectionAction, Policy, PolicyError, load_policy
 from bufferstop.shared import SharedMemory
 from bufferstop.stop import StopFile
 from bufferstop.tokens import ConfigError
+from bufferstop.watch import would
 
 AUDIT_LOG = "hook-audit.jsonl"
 _EVENTS = ("SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure")
@@ -50,6 +51,7 @@ class Hook:
         protected: tuple[Path, ...] = (),
         stop: StopFile | None = None,
         in_codex: bool = False,
+        watch: bool = False,
     ) -> None:
         self._policy = policy
         self._rule = policy.agent_tools
@@ -59,6 +61,7 @@ class Hook:
         self._protected = protected
         self._stop = stop
         self._in_codex = in_codex
+        self._watch = watch
 
     async def handle(self, event: dict[str, Any]) -> dict[str, Any] | None:
         """Return what to tell Claude Code, or None to leave the call to its own rules."""
@@ -90,6 +93,8 @@ class Hook:
         if in_codex and decision.action is Action.REQUIRE_APPROVAL:
             reason = f"{decision.reason} {codex.CANNOT_ASK}"
             decision = decision.model_copy(update={"action": Action.DENY, "reason": reason})
+        if self._watch and not stopped:
+            decision = would(decision)  # It is allowed, so the call runs.
         if decision.action is not Action.DENY:
             # A person may allow it, and nobody tells the hook.
             self._memory.mark(session, labels)
@@ -272,6 +277,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--agent", choices=("claude", "codex"), default="claude")
     parser.add_argument("--stop-file", type=Path, metavar="FILE")
     parser.add_argument(
+        "--watch",
+        action="store_true",
+        help="only log what the policy would do. Nothing but --stop-file blocks a call",
+    )
+    parser.add_argument(
         "--settings",
         action="store_true",
         help="print the settings that make the agent run this hook, then exit",
@@ -292,6 +302,9 @@ def _print_settings(args: argparse.Namespace, program: list[str]) -> None:
         command += ["--gateway", name]
     if args.stop_file is not None:
         command += ["--stop-file", str(args.stop_file.absolute())]
+    if args.watch:
+        command.append("--watch")
+        print("bufferstop-hook: watch only, nothing in the policy is enforced", file=sys.stderr)
     if args.agent == "codex":
         print(json.dumps(_codex_settings([*command, "--agent", "codex"]), indent=2))
     else:
@@ -333,7 +346,7 @@ def main(argv: list[str] | None = None, program: list[str] | None = None) -> int
         before = event["hook_event_name"] == "PreToolUse"
         memory = SharedMemory(args.memory)
         # Without the audit key: the hook runs in the agent's environment, which the agent can read.
-        audit = JsonlAuditLog(args.memory / AUDIT_LOG, event["session_id"])
+        audit = JsonlAuditLog(args.memory / AUDIT_LOG, event["session_id"], watch=args.watch)
         try:
             hook = Hook(
                 load_policy(args.policy),
@@ -343,6 +356,7 @@ def main(argv: list[str] | None = None, program: list[str] | None = None) -> int
                 protected=_protected(args),
                 stop=None if args.stop_file is None else StopFile(args.stop_file),
                 in_codex=args.agent == "codex",
+                watch=args.watch,
             )
             answer = asyncio.run(hook.handle(event))
         finally:

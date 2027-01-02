@@ -177,6 +177,17 @@ shares one memory with the gateway:
    Use `uv run` before both commands in a source checkout, and `bufferstop hook` with the single file.
    Without a gateway, leave `--gateway` out. The hook then covers Claude Code's own tools alone.
 
+To see first how often it would ask, add `--watch` to the second command, work as usual, and read the
+report:
+
+```bash
+bufferstop --watch-report ~/.bufferstop/hook-audit.jsonl
+```
+
+**Watching gives no protection.** Only `--stop-file` and a failure of the hook itself stop a call. A
+gateway with `--memory` still enforces its policy. Print the settings again without `--watch` when you
+are ready.
+
 It needs Claude Code 2.1.295 or later. Older versions let a call through when a
 hook fails. With `--memory`, the gateway blocks every call that the hook did not announce, so a
 missing hook is noticed at once.
