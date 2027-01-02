@@ -360,7 +360,13 @@ Expand-Archive bufferstop-windows-x86_64.zip .
 - Each start of the single file unpacks about 80 MB into the temporary folder and removes it at the
   end. If that folder does not allow programs to run, set `TMPDIR` to one that does.
 - The unpacking makes [the hook](#cover-claude-codes-own-tools) slower. It runs before and after each
-  tool call, and took 0.8 seconds each time on a Linux test machine, against 0.3 from a source checkout.
+  tool call, and took 0.8 seconds each time on a Linux test machine. Installed with
+  [uv](https://docs.astral.sh/uv/), it took 0.3. This needs no source checkout, and uv brings Python if
+  it is missing. The web page is only in the single file:
+
+  ```bash
+  uv tool install git+https://github.com/PunithVT/bufferstop@v0.1.0
+  ```
 
 To build it yourself, from a source checkout:
 
