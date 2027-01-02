@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from bufferstop.agent.labels import WRITES_FILES, labels_of
+from bufferstop.agent.notes import is_note, writes_note
 from bufferstop.audit.log import AuditLog, JsonlAuditLog
 from bufferstop.detectors import Category, find_in_value
 from bufferstop.detectors.classifier import looks_like_injection
@@ -94,6 +95,12 @@ class Hook:
         if self._touches_protected(call, event):
             rule = "protected_file"
             reasons.append("The call names a file that Bufferstop itself depends on.")
+        if Label.UNTRUSTED in seen and _changes_notes(call):
+            rule = rule or "notes_after_untrusted"
+            reasons.append(
+                "This session has handled untrusted content, and this file gives instructions to "
+                "later sessions."
+            )
         if Label.EXTERNAL in labels:
             secrets = self._policy.detection.secrets.in_arguments is not Action.ALLOW
             found = find_in_value(call.arguments, SECRET_KINDS) if secrets else frozenset()
@@ -146,6 +153,14 @@ class Hook:
         return isinstance(command, str) and any(
             name in command for kept in self._protected for name in _names_of(kept)
         )
+
+
+def _changes_notes(call: ToolCall) -> bool:
+    if call.name in WRITES_FILES:
+        path = call.arguments.get("file_path")
+        return isinstance(path, str) and is_note(path)
+    command = call.arguments.get("command")
+    return isinstance(command, str) and writes_note(command)
 
 
 def _names_of(path: Path) -> list[str]:

@@ -191,6 +191,9 @@ agent_tools:
   labels.
 - A call that seems to send a secret out is asked about in every session, and so is a change to
   Bufferstop's or Claude Code's settings.
+- After untrusted content, it asks before the agent changes files that later sessions follow:
+  `CLAUDE.md`, `AGENTS.md`, the agent's own memory, and rules, skills and the like in `.claude`.
+  Otherwise an attack on a web page could come back in a session that never saw the page.
 - Instructions found in a file or a command's output make the session untrusted.
 - `--stop-file` works for the hook too. Decisions are logged in `hook-audit.jsonl` in the memory folder.
 - A resumed session keeps its marks. If it has no record, it counts as both untrusted and private.
