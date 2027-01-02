@@ -1,6 +1,8 @@
-# Builds dist/bufferstop, one file that needs no Python:
+# Builds dist/bufferstop, one file that needs no Python. On Windows it is a folder, because unpacking
+# one file at each start took two seconds there, and a program that is ended leaves another running:
 #   uv run --isolated --managed-python --group binary pyinstaller binary/bufferstop.spec
 # The Python that uv manages also runs on older Linux systems. The system's own may not.
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
@@ -24,11 +26,14 @@ analysis = Analysis(
 )
 # Every Linux system has this one, and a copy from a new system fails on an older one.
 binaries = [entry for entry in analysis.binaries if not entry[0].startswith("libgcc_s.")]
-EXE(
+folder = sys.platform == "win32"
+program = EXE(
     PYZ(analysis.pure),
     analysis.scripts,
-    binaries,
-    analysis.datas,
+    *([] if folder else [binaries, analysis.datas]),
+    exclude_binaries=folder,
     name="bufferstop",
     upx=False,
 )
+if folder:
+    COLLECT(program, binaries, analysis.datas, name="bufferstop", upx=False)

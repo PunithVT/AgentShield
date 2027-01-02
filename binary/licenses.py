@@ -9,7 +9,9 @@ ROOT = Path(__file__).parents[1]
 
 
 def main() -> None:
-    found = [("Python", Path(sysconfig.get_path("stdlib"), "LICENSE.txt"))]
+    # Windows keeps it one folder higher.
+    folder = Path(sysconfig.get_path("stdlib"))
+    found = [("Python", next(folder.parent.glob("LICENSE.txt"), folder / "LICENSE.txt"))]
     for package in sorted(distributions(), key=lambda package: package.name.lower()):
         found += [
             (f"{package.name} {package.version}", Path(str(package.locate_file(file))))
