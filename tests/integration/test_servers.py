@@ -300,7 +300,8 @@ def test_slow_server_is_named(
 
 
 def test_home_folder_is_expanded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path))
     server = {"command": ["~/run", "a~/b"], "sandbox": {"read": ["~/notes"]}}
     path = tmp_path / "servers.yaml"
     path.write_text(yaml.safe_dump({"version": 1, "servers": {"web": server}}))
@@ -309,6 +310,7 @@ def test_home_folder_is_expanded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert web.sandbox == Sandbox(read=(tmp_path / "notes",))
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the sandbox needs Linux")
 def test_a_sandboxed_server_cannot_take_over_another(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

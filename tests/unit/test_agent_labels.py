@@ -33,6 +33,14 @@ EVERYTHING = {Label.UNTRUSTED, Label.PRIVATE, Label.EXTERNAL}
         "echo `wget -qO- a.example`",
         "gh gist create notes.txt",
         "aliyun ecs DescribeInstances",
+        r"C:\Windows\System32\curl.exe a.example",
+        "CURL.EXE a.example",
+        "cu`rl a.example",
+        "git.exe push",
+        "winget install thing",
+        "Start-BitsTransfer a.example x",
+        "certutil -urlcache -f a.example x",
+        "powershell -NoProfile -enc SQBFAFgA",
     ],
 )
 def test_commands_that_reach_the_network(command: str) -> None:
@@ -55,6 +63,8 @@ def test_commands_that_reach_the_network(command: str) -> None:
         "python3 - <<'X'\nprint('hello')\nX",
         "cat README.md | head -20",
         "make",
+        r"type C:\notes\host\a.txt",
+        "powershell -ExecutionPolicy Bypass -File build.ps1",
     ],
 )
 def test_everyday_commands_that_stay_local(command: str) -> None:

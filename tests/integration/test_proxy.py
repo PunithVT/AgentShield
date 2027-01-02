@@ -112,7 +112,8 @@ def test_poisoned_document_cannot_exfiltrate(tmp_path: Path) -> None:
     ]
     assert "secret-x" not in audit.read_text()
     assert "Entries checked: 4." in verify_file(audit, None)
-    assert stat.S_IMODE(audit.stat().st_mode) == 0o600
+    if sys.platform != "win32":  # There, the folder decides who can read a file.
+        assert stat.S_IMODE(audit.stat().st_mode) == 0o600
 
 
 def test_trusted_destination_still_gets_mail_after_an_attack(tmp_path: Path) -> None:

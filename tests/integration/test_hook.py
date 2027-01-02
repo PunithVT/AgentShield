@@ -35,7 +35,7 @@ class Agent:
         command = [sys.executable, "-m", "bufferstop.agent.hook", "--policy", str(self.policy)]
         command += ["--memory", str(self.memory), "--gateway", "safe", *self.options]
         text = event if isinstance(event, str) else json.dumps(event)
-        env = os.environ | {"HOME": str(self.project.parent)}
+        env = os.environ | dict.fromkeys(("HOME", "USERPROFILE"), str(self.project.parent))
         env.pop("CLAUDE_PROJECT_DIR", None)
         return subprocess.run(  # noqa: S603
             command, input=text, capture_output=True, text=True, timeout=30, env=env
@@ -165,6 +165,11 @@ def test_files_that_bufferstop_needs_are_protected(tmp_path: Path) -> None:
         assert agent.before("Write", file_path=path, content="") == "ask", path
     for command in (f"rm -r {agent.memory}", "rm -r ~/memory", "sed -i d .claude/settings.json"):
         assert agent.before("Bash", command=command) == "ask", command
+    for command in ("del %USERPROFILE%\\memory\\x", r"ri ~\MEMORY", r"sc .claude\settings.json x"):
+        assert agent.before("PowerShell", command=command) == "ask", command
+    drive = policy.drive.rstrip(":")
+    bash_style = f"/{drive.lower()}{policy.as_posix().removeprefix(policy.drive)}"
+    assert agent.before("Bash", command=f"rm {bash_style if drive else policy}") == "ask"
     assert agent.before("Write", file_path="notes.md", content="") == ""
 
 
@@ -201,7 +206,8 @@ def test_settings_run_the_hook(tmp_path: Path) -> None:
     before = hooks["PreToolUse"][0]["hooks"][0]
     assert before["onFailure"] == "block"
     assert set(hooks) == {"SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure"}
-    command = shlex.split(before["command"])
+    # Windows runs the program itself, without a shell.
+    command = before["args"] if sys.platform == "win32" else shlex.split(before["command"])
     assert command[command.index("--policy") + 1] == str(POLICY)
 
 
