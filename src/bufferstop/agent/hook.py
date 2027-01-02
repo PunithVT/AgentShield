@@ -1,4 +1,6 @@
-"""Hook for Claude Code and Codex: bufferstop-hook --policy policy.yaml --memory FOLDER
+"""Hook for Claude Code, Codex and GitHub Copilot.
+
+    bufferstop-hook --policy policy.yaml --memory FOLDER
 
 The agent runs this before and after each tool call, and sends the call as JSON.
 """
@@ -13,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from bufferstop.agent import codex
+from bufferstop.agent import codex, copilot
 from bufferstop.agent.labels import WRITES_FILES, labels_of
 from bufferstop.agent.notes import is_note, writes_note
 from bufferstop.audit.log import AuditLog, JsonlAuditLog
@@ -184,7 +186,8 @@ def _changes_notes(call: ToolCall) -> bool:
 
 def _same_settings(path: Path, kept: Path) -> bool:
     """The agents also read such files in other folders of a project."""
-    return kept.parent.name in (".claude", ".codex") and path.parts[-2:] == kept.parts[-2:]
+    folders = (".claude", ".codex", ".copilot", "copilot")
+    return kept.parent.name in folders and path.parts[-2:] == kept.parts[-2:]
 
 
 def _written_by(call: ToolCall) -> list[str]:
@@ -231,6 +234,16 @@ def _codex_settings(command: list[str]) -> dict[str, Any]:
     return {"hooks": {name: [{"hooks": [hook]}] for name in codex.EVENTS}}
 
 
+def _copilot_settings(command: list[str]) -> dict[str, Any]:
+    run: dict[str, Any] = (
+        {"exec": command[0], "args": command[1:]}
+        if sys.platform == "win32"
+        else {"command": shlex.join(command)}
+    )
+    hook = {"type": "command", **run, "timeoutSec": _TIMEOUT}
+    return {"version": 1, "hooks": {name: [hook] for name in _EVENTS}}
+
+
 def _settings(command: list[str]) -> dict[str, Any]:
     hook: dict[str, Any] = {
         "type": "command",
@@ -257,7 +270,7 @@ def _settings(command: list[str]) -> dict[str, Any]:
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="bufferstop-hook",
-        description="Check the tools that Claude Code or Codex has built in.",
+        description="Check the tools that Claude Code, Codex or GitHub Copilot has built in.",
     )
     parser.add_argument("--policy", type=Path, required=True, metavar="FILE")
     parser.add_argument(
@@ -274,7 +287,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         metavar="NAME",
         help="name of a Bufferstop gateway in the agent's MCP settings (repeatable)",
     )
-    parser.add_argument("--agent", choices=("claude", "codex"), default="claude")
+    parser.add_argument("--agent", choices=("claude", "codex", "copilot"), default="claude")
     parser.add_argument("--stop-file", type=Path, metavar="FILE")
     parser.add_argument(
         "--watch",
@@ -307,6 +320,8 @@ def _print_settings(args: argparse.Namespace, program: list[str]) -> None:
         print("bufferstop-hook: watch only, nothing in the policy is enforced", file=sys.stderr)
     if args.agent == "codex":
         print(json.dumps(_codex_settings([*command, "--agent", "codex"]), indent=2))
+    elif args.agent == "copilot":
+        print(json.dumps(_copilot_settings([*command, "--agent", "copilot"]), indent=2))
     else:
         print(json.dumps(_settings(command), indent=2))
 
@@ -328,6 +343,13 @@ def _protected(args: argparse.Namespace) -> tuple[Path, ...]:
     codex_folders = {folder / ".codex" for folder in folders}
     codex_folders.add(Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser())
     paths += [folder / name for folder in codex_folders for name in codex.SETTINGS]
+    copilot_folders = {folder / ".copilot" for folder in folders}
+    copilot_folders.add(Path(os.environ.get("COPILOT_HOME") or "~/.copilot").expanduser())
+    paths += [folder / name for folder in copilot_folders for name in copilot.SETTINGS]
+    # A project can turn all hooks off.
+    paths += [
+        folder / ".github/copilot" / name for folder in folders for name in copilot.PROJECT_SETTINGS
+    ]
     return tuple(path.resolve() for path in paths if path is not None)
 
 
@@ -345,6 +367,8 @@ def main(argv: list[str] | None = None, program: list[str] | None = None) -> int
         event = json.load(sys.stdin)
         before = event["hook_event_name"] == "PreToolUse"
         memory = SharedMemory(args.memory)
+        if args.agent == "copilot":
+            event = copilot.as_claude_sends(event, args.gateway, memory)
         # Without the audit key: the hook runs in the agent's environment, which the agent can read.
         audit = JsonlAuditLog(args.memory / AUDIT_LOG, event["session_id"], watch=args.watch)
         try:
