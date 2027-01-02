@@ -6,13 +6,14 @@ never remove one.
 """
 
 import re
-from collections.abc import Container, Iterator
+from collections.abc import Container, Iterator, Mapping
 
 import yaml
 from mcp.types import Tool
 
 from bufferstop.detectors.injection import find_injection_in_value
 from bufferstop.models import Action, Label
+from bufferstop.policy.known import KnownServer
 from bufferstop.policy.schema import Policy, PolicyError
 from bufferstop.text import clean
 
@@ -81,28 +82,49 @@ version: 1
 tools:
 """
 
+_NONE_KNOWN: Mapping[str, KnownServer] = {}
 
-def draft_policy(tools: list[Tool], servers: Container[str] = ()) -> str:
-    """Return the text of a policy. `servers` are the names that tools start with, if any."""
+
+def draft_policy(
+    tools: list[Tool],
+    servers: Container[str] = (),
+    known: Mapping[str, KnownServer] = _NONE_KNOWN,
+) -> str:
+    """Return the text of a policy.
+
+    `servers` are the names that tools start with, if any. `known` has those among them, or
+    "" for the only server, whose tools were reviewed.
+    """
     listed: dict[str, Tool] = {}
     for tool in tools:
         if listed.setdefault(tool.name, tool) != tool:
             raise PolicyError("the tool server lists the same tool twice, with differences")
     drafted = [name for name in listed if len(name) <= _MAX_NAME]
-    lines = [line for name in drafted for line in _entry(listed[name], servers)]
+    lines = [line for name in drafted for line in _entry(listed[name], servers, known)]
     for name in listed.keys() - set(drafted):
         lines.append(f"  # Left out, because its name is too long: {clean(name, 60)}")
+    notes = ""
+    for server, found in known.items():
+        notes += f"# {server or 'This server'} was recognised as {found.package}.\n"
+        notes += f"# CHECK: {found.remark}\n"
     text = _HEADER + "\n".join(lines) + "\n"
     if not drafted:
         text = text.replace("\ntools:\n", "\ntools: {}\n")
+    text = text.replace("\ntools:", f"\n{notes}tools:", 1)
     # The names come from the server, so make sure that the file says what was meant.
     if Policy.model_validate(yaml.safe_load(text)).tools.keys() != set(drafted):
         raise PolicyError("the names of the tools cannot be written to a policy")
     return text
 
 
-def _entry(tool: Tool, servers: Container[str]) -> Iterator[str]:
+def _entry(tool: Tool, servers: Container[str], known: Mapping[str, KnownServer]) -> Iterator[str]:
     action, labels, remarks = _guess(tool, servers)
+    prefix, _, rest = tool.name.partition("__")
+    server, own_name = (prefix, rest) if rest and prefix in servers else ("", tool.name)
+    # A description with instructions for the agent is still denied.
+    if action is not Action.DENY and server in known and own_name in known[server].labels:
+        labels, remarks = set(known[server].labels[own_name]), []
+        action = _action(labels)
     if tool.description and tool.description.strip():
         yield f"  # {clean(' '.join(tool.description.split()), 90)}"
     for remark in remarks:
@@ -171,8 +193,11 @@ def _guess(tool: Tool, servers: Container[str]) -> tuple[Action, set[Label], lis
     if find_injection_in_value(data) - {"tool_request"}:
         remarks = ["it seems to contain instructions for the agent, so it is denied."]
         return Action.DENY, labels, remarks
-    action = Action.REQUIRE_APPROVAL if Label.DESTRUCTIVE in labels else Action.ALLOW
-    return action, labels, remarks
+    return _action(labels), labels, remarks
+
+
+def _action(labels: set[Label]) -> Action:
+    return Action.REQUIRE_APPROVAL if Label.DESTRUCTIVE in labels else Action.ALLOW
 
 
 def _split(name: str) -> list[str]:
