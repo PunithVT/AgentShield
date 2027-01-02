@@ -44,12 +44,54 @@ _PLAYWRIGHT = _DROP | _labels(
 )
 # These change files on this computer and send nothing out.
 _FILESYSTEM = _labels(("edit_file move_file write_file", {_D}), ("create_directory", set()))
+# Only for a browser without logins that cannot open files on this computer. Running code, sending
+# files, heap snapshots and the person's own comments are left to the guess.
+_CHROME = _labels(
+    (
+        "close_page get_console_message get_css_styles get_network_request list_console_messages "
+        "list_network_requests list_pages performance_analyze_custom_track "
+        "performance_analyze_insight resize_page select_page take_screenshot take_snapshot "
+        "wait_for",
+        {_U},
+    ),
+    (
+        "click drag emulate fill fill_form handle_dialog hover lighthouse_audit navigate_page "
+        "new_page performance_start_trace performance_stop_trace press_key type_text",
+        {_U, _E},
+    ),
+)
+# The question goes to Context7, and the answer is text that anyone can publish there.
+_CONTEXT7 = _labels(("query-docs resolve-library-id", {_U, _E}))
+# These only read, but one is a POST request and the others have names that say too little.
+_NOTION = _labels(
+    (
+        "API-get-user API-get-users API-post-search API-query-data-source API-retrieve-a-comment",
+        {_U, _P},
+    ),
+)
 _KNOWN = {
     "@playwright/mcp": KnownServer(
         "@playwright/mcp",
         _PLAYWRIGHT,
         "Pages count as public. Add `private` to the tools that read them if the browser can "
         "open internal sites.",
+    ),
+    "chrome-devtools-mcp": KnownServer(
+        "chrome-devtools-mcp",
+        _CHROME,
+        "Pages count as public. Add `private` to the tools that read them if the browser can "
+        "open internal sites, or if ~/.config/cd4a/config.json sets another browser or profile.",
+    ),
+    "@upstash/context7-mcp": KnownServer(
+        "@upstash/context7-mcp",
+        _CONTEXT7,
+        "Add `private` to query-docs if you signed in to Context7 and it holds private "
+        "documentation.",
+    ),
+    "@notionhq/notion-mcp-server": KnownServer(
+        "@notionhq/notion-mcp-server",
+        _NOTION,
+        "Every tool that changes something in Notion needs approval, as others may see it.",
     ),
     "@modelcontextprotocol/server-filesystem": KnownServer(
         "@modelcontextprotocol/server-filesystem",
@@ -58,11 +100,51 @@ _KNOWN = {
     ),
 }
 # A version, but not another source, such as "npm:other-package" or a URL.
-_PACKAGE = re.compile(r"(@[\w.-]+/[\w.-]+)(?:@[\w.^~-]+)?", re.ASCII)
-# None of these lets the browser use an account. --no-sandbox and others are left out on purpose.
-_WITHOUT_LOGINS = re.compile(
-    r"--(?:isolated|headless|browser=\w+|viewport-size=[\dx,]+|device=[\w ]+)", re.ASCII
-)
+_PACKAGE = re.compile(r"((?:@[\w.-]+/)?[\w.-]+)(?:@[\w.^~-]+)?", re.ASCII)
+
+
+@dataclass(frozen=True)
+class _Condition:
+    """What the command must look like. If it does not, only `otherwise` is known."""
+
+    needed: frozenset[str]
+    options: re.Pattern[str]
+    otherwise: KnownServer | None
+
+
+_CONDITIONS = {
+    "@playwright/mcp": _Condition(
+        frozenset({"--isolated"}),
+        # None of these lets the browser use an account. --no-sandbox and others are left out on
+        # purpose.
+        re.compile(
+            r"--(?:isolated|headless|browser=\w+|viewport-size=[\dx,]+|device=[\w ]+)", re.ASCII
+        ),
+        KnownServer(
+            "@playwright/mcp",
+            _DROP,
+            "The browser may be signed in to your accounts, so the draft is strict. With "
+            "--isolated as an option of the server, it allows ordinary browsing.",
+        ),
+    ),
+    "chrome-devtools-mcp": _Condition(
+        frozenset({"--isolated", "--no-file-navigations"}),
+        re.compile(
+            r"--(?:isolated|headless|no-(?:file-navigations|performance-crux|usage-statistics)"
+            r"|channel=\w+|viewport=\d+x\d+)",
+            re.ASCII,
+        ),
+        KnownServer(
+            "chrome-devtools-mcp",
+            {},
+            "The browser may be signed in to your accounts and can open files on this computer, "
+            "so the draft is strict. With --isolated and --no-file-navigations as options of the "
+            "server, it allows ordinary browsing.",
+        ),
+    ),
+    # A key gives access to the private documentation of its account, or to more tools.
+    "@upstash/context7-mcp": _Condition(frozenset(), re.compile(r"(?!)"), None),
+}
 
 
 def known_server(command: Sequence[str], env: Sequence[str]) -> KnownServer | None:
@@ -73,15 +155,12 @@ def known_server(command: Sequence[str], env: Sequence[str]) -> KnownServer | No
     while words and words[0] in ("-y", "--yes"):
         words.pop(0)
     package = _PACKAGE.fullmatch(words.pop(0)) if words else None
-    known = _KNOWN.get(package[1]) if package is not None else None
-    if known is not None and known.labels is _PLAYWRIGHT:
-        # A setting in the environment could bring the logins back.
-        safe = all(_WITHOUT_LOGINS.fullmatch(word) for word in words) and not env
-        if not safe or "--isolated" not in words:
-            return KnownServer(
-                known.package,
-                _DROP,
-                "The browser may be signed in to your accounts, so the draft is strict. With "
-                "--isolated as an option of the server, it allows ordinary browsing.",
-            )
-    return known
+    if package is None:
+        return None
+    condition = _CONDITIONS.get(package[1])
+    if condition is not None:
+        # A setting in the environment could do what the options must not.
+        safe = all(condition.options.fullmatch(word) for word in words) and not env
+        if not safe or not condition.needed.issubset(words):
+            return condition.otherwise
+    return _KNOWN.get(package[1])
