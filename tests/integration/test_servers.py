@@ -306,7 +306,7 @@ def test_home_folder_is_expanded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     path = tmp_path / "servers.yaml"
     path.write_text(yaml.safe_dump({"version": 1, "servers": {"web": server}}))
     web = load_servers(path)["web"]
-    assert web.command == (str(tmp_path / "run"), "a~/b")
+    assert web.command == (f"{tmp_path}/run", "a~/b")  # Windows takes both kinds of slash.
     assert web.sandbox == Sandbox(read=(tmp_path / "notes",))
 
 
