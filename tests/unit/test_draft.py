@@ -32,6 +32,7 @@ def draft(*tools: Tool, servers: tuple[str, ...] = ()) -> Policy:
         ("brave_web_search", Action.ALLOW, {U, E}),
         ("sendEmail", Action.ALLOW, {E}),
         ("slack_post_message", Action.ALLOW, {E}),
+        ("upload_file", Action.ALLOW, {P, E}),
         ("get_current_time", Action.ALLOW, set()),
         ("write_file", Action.REQUIRE_APPROVAL, {E, D}),
         ("delete-customer", Action.REQUIRE_APPROVAL, {E, D}),
@@ -56,6 +57,10 @@ def test_arguments_and_hints_only_add_labels() -> None:
 
     assert labels(tool("get_page", "url")) == {U, P, E}
     assert labels(tool("get_report", "to")) == {U, P, E}
+    # A file that is sent leaves in the same call.
+    assert labels(tool("send_email", "body")) == {E}
+    assert labels(tool("send_email", "body", "attachments")) == {P, E}
+    assert labels(tool("send_message", "filePath")) == {P, E}
     hints = ToolAnnotations(open_world_hint=True, destructive_hint=True)
     assert labels(tool("get_report", annotations=hints)) == {U, P, E, D}
     # A server that calls a harmful tool harmless changes nothing.
